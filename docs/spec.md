@@ -18,6 +18,9 @@
 | 狀態 | `ConfigManagerErrorCode = 22` → 已停用；`NetConnectionStatus = 2` → 已連線；其餘 → 未連線 |
 | IP、閘道、DNS、MAC、DHCP、MTU、速度 | `GetAdaptersAddresses`（含 `GAA_FLAG_INCLUDE_ALL_INTERFACES`、`INCLUDE_GATEWAYS`） |
 | 無線判斷／訊號／SSID | WLAN API：`WlanEnumInterfaces`、`WlanQueryInterface(current_connection)`；網卡以 GUID 對應 |
+| Wi-Fi 掃描 | `WlanScan` 後 `WlanGetAvailableNetworkList`（依 SSID 去重，已連線優先、訊號強者在前） |
+| Wi-Fi 連線 | 已儲存：`WlanConnect`（`wlan_connection_mode_profile`）；新網路：`WlanSetProfile`（all-user）建立設定後再 `WlanConnect`；逾時或失敗時 `WlanDeleteProfile` 移除新建設定；輪詢 `current_connection` 最多 15 秒 |
+| Wi-Fi 中斷 | `WlanDisconnect` |
 | 啟用／停用 | `netsh interface set interface name="X" admin=enabled\|disabled` |
 | 套用 DHCP | `netsh interface ip set address name="X" source=dhcp`、`... set dnsservers name="X" source=dhcp` |
 | 套用固定 IP | `netsh interface ip set address name="X" static IP MASK [GW]`；`set dnsservers ... static DNS1 primary validate=no`；`add dnsservers ... DNS2 index=2 validate=no` |
@@ -30,6 +33,13 @@
 - 來源：`wlanSignalQuality`（0–100）。
 - 優 ≥ 70%（綠、3 格）；良 40%–69%（橘、2 格）；劣 < 40%（紅、1 格）。門檻為本專案自訂，可調整。
 - 三角形圖示由程式自行繪製（字型缺少 △ 字元）。
+
+## 4.1 Wi-Fi 連線規格
+- 入口：GUI 雙擊無線網卡（`NM_DBLCLK`）；CLI `wifi-list`、`wifi-connect`、`wifi-disconnect`。
+- 新增設定的範圍：開放網路（`open`/`none`）與 WPA2-個人（`WPA2PSK`，加密依網路預設為 AES 或 TKIP，`passPhrase` 8–64 字元，`protected=false` 由 Windows 加密保存）。
+- 不支援新增：企業（802.1X）、WPA3、隱藏網路、WEP；這些已儲存者仍可由 Windows 設定直接連線。
+- 安全性顯示：開放、WPA2-個人、WPA3-個人、WPA2-企業、WPA-企業、WPA-個人、加密。
+- 密碼處理：GUI 輸入後只傳給 WLAN API，使用後清除緩衝區；CLI `--password` 會留在命令列歷史。
 
 ## 5. 方案
 - 欄位：名稱、DHCP 或固定（IP、遮罩、閘道、DNS1、DNS2）。

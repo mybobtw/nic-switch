@@ -40,7 +40,7 @@ const UINT WM_TRAY = WM_APP + 1;
 
 struct Prof { wstring name, ip, mask, gw, dns1, dns2; bool dhcp = true; };
 struct Sched { int id = 0; bool en = true; int action = 0; wstring nic; int prof = 0, mode = 0, day = 1, hh = 8, mm = 0; };   // action: 0 套用方案 1 啟用網卡 2 停用網卡
-struct Nic { wstring name, desc, type, ip, status, detail, signal; int sigLevel = 0, sigPct = -1; };
+struct Nic { wstring name, desc, type, ip, status, detail, signal, guid; int sigLevel = 0, sigPct = -1; };
 struct Wlan { int pct; wstring ssid; };
 struct Info { wstring ip, detail; };
 static int g_sortCol = -1; static bool g_sortAsc = true;
@@ -178,6 +178,72 @@ static std::map<wstring, Wlan> WlanInfo() {
     }
     WlanCloseHandle(h, nullptr); return m;
 }
+// ---------- Wi-Fi 掃描／連線（WLAN API） ----------
+struct WNet { wstring ssid, profile; int pct = 0; bool secured = false, connectable = true, connected = false, saved = false;
+              DOT11_AUTH_ALGORITHM auth = DOT11_AUTH_ALGO_80211_OPEN; DOT11_CIPHER_ALGORITHM cipher = DOT11_CIPHER_ALGO_NONE; };
+static int SigLevelOf(int pct) { return pct >= 70 ? 1 : pct >= 40 ? 2 : 3; }
+static wstring SigTextOf(int pct) { static const wchar_t* t[] = { L"", L"優", L"良", L"劣" }; return wstring(t[SigLevelOf(pct)]) + L" (" + std::to_wstring(pct) + L"%)"; }
+static wstring SecTextOf(const WNet& w) {
+    if (!w.secured) return L"開放";
+    switch (w.auth) { case DOT11_AUTH_ALGO_RSNA_PSK: return L"WPA2-個人"; case DOT11_AUTH_ALGO_WPA3_SAE: return L"WPA3-個人";
+        case DOT11_AUTH_ALGO_RSNA: return L"WPA2-企業"; case DOT11_AUTH_ALGO_WPA: return L"WPA-企業"; case DOT11_AUTH_ALGO_WPA_PSK: return L"WPA-個人"; default: return L"加密"; }
+}
+static wstring Utf8W(const char* b, int n) { int w = MultiByteToWideChar(CP_UTF8, 0, b, n, nullptr, 0); wstring u(w, 0); MultiByteToWideChar(CP_UTF8, 0, b, n, &u[0], w); return u; }
+static bool WlanOpenFor(const wstring& guidStr, HANDLE& h, GUID& g) {
+    DWORD v; h = nullptr; if (CLSIDFromString(guidStr.c_str(), &g) != S_OK) return false;
+    return WlanOpenHandle(2, nullptr, &v, &h) == ERROR_SUCCESS;
+}
+static void WlanRescan(HANDLE h, const GUID& g) { WlanScan(h, &g, nullptr, nullptr, nullptr); }
+static vector<WNet> WlanNetworks(HANDLE h, const GUID& g) {
+    vector<WNet> out; PWLAN_AVAILABLE_NETWORK_LIST L = nullptr;
+    if (WlanGetAvailableNetworkList(h, &g, 0, nullptr, &L) != ERROR_SUCCESS) return out;
+    for (DWORD i = 0; i < L->dwNumberOfItems; i++) {
+        WLAN_AVAILABLE_NETWORK& a = L->Network[i]; if (a.dot11Ssid.uSSIDLength == 0) continue;
+        WNet w; w.ssid = Utf8W((char*)a.dot11Ssid.ucSSID, (int)a.dot11Ssid.uSSIDLength); w.pct = (int)a.wlanSignalQuality; w.secured = a.bSecurityEnabled != 0;
+        w.connectable = a.bNetworkConnectable != 0; w.connected = (a.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
+        w.saved = (a.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE) != 0; w.profile = a.strProfileName; w.auth = a.dot11DefaultAuthAlgorithm; w.cipher = a.dot11DefaultCipherAlgorithm;
+        bool dup = false; for (auto& o : out) if (o.ssid == w.ssid) { dup = true; if (w.connected || w.pct > o.pct) { bool sv = o.saved || w.saved; wstring pf = o.profile.empty() ? w.profile : o.profile; o = w; o.saved = sv; o.profile = pf; } }
+        if (!dup) out.push_back(w);
+    }
+    WlanFreeMemory(L);
+    std::stable_sort(out.begin(), out.end(), [](const WNet& a, const WNet& b) { return a.connected != b.connected ? a.connected : a.pct > b.pct; });
+    return out;
+}
+static bool WlanCurrent(HANDLE h, const GUID& g, wstring* ssid = nullptr) {
+    PWLAN_CONNECTION_ATTRIBUTES a = nullptr; DWORD sz = 0; bool ok = false;
+    if (WlanQueryInterface(h, &g, wlan_intf_opcode_current_connection, nullptr, &sz, (PVOID*)&a, nullptr) == ERROR_SUCCESS) {
+        ok = a->isState == wlan_interface_state_connected;
+        if (ok && ssid) *ssid = Utf8W((char*)a->wlanAssociationAttributes.dot11Ssid.ucSSID, (int)a->wlanAssociationAttributes.dot11Ssid.uSSIDLength);
+        WlanFreeMemory(a);
+    }
+    return ok;
+}
+// 連線到指定網路；已儲存者直接用 Windows 設定，新網路（開放或 WPA2-個人）以密碼建立設定。成功回傳 true
+static bool WlanConnectNet(HANDLE h, const GUID& g, const WNet& n, const wstring& pwd, wstring& msg) {
+    bool created = false; wstring prof = n.profile.empty() ? n.ssid : n.profile;
+    if (!n.saved) {
+        if (!n.connectable) { msg = L"此網路目前無法連線"; return false; }
+        if (n.secured && n.auth != DOT11_AUTH_ALGO_RSNA_PSK) { msg = L"此網路的驗證方式（企業、WPA3 等）尚不支援由本程式新增，請先用 Windows 連線一次"; return false; }
+        if (n.secured && (pwd.size() < 8 || pwd.size() > 64)) { msg = L"請輸入密碼（WPA2 密碼為 8–64 個字元）"; return false; }
+        wstring sec = n.secured
+            ? wstring(L"<authEncryption><authentication>WPA2PSK</authentication><encryption>") + (n.cipher == DOT11_CIPHER_ALGO_TKIP ? L"TKIP" : L"AES") +
+              L"</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>" + Esc(pwd) + L"</keyMaterial></sharedKey>"
+            : wstring(L"<authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption>");
+        wstring xml = L"<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>" + Esc(n.ssid) + L"</name><SSIDConfig><SSID><name>" +
+            Esc(n.ssid) + L"</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM><security>" + sec + L"</security></MSM></WLANProfile>";
+        DWORD reason = 0;
+        if (WlanSetProfile(h, &g, 0, xml.c_str(), nullptr, TRUE, nullptr, &reason) != ERROR_SUCCESS) { msg = L"建立無線設定失敗（密碼或名稱格式不符）"; return false; }
+        created = true; prof = n.ssid;
+    }
+    WLAN_CONNECTION_PARAMETERS cp{}; cp.wlanConnectionMode = wlan_connection_mode_profile; cp.strProfile = prof.c_str(); cp.dot11BssType = dot11_BSS_type_infrastructure;
+    if (WlanConnect(h, &g, &cp, nullptr) != ERROR_SUCCESS) { if (created) WlanDeleteProfile(h, &g, prof.c_str(), nullptr); msg = L"連線要求失敗"; return false; }
+    for (int i = 0; i < 30; i++) {   // 最多等 15 秒
+        wstring cur; if (WlanCurrent(h, g, &cur) && cur == n.ssid) { msg = L"已連線到 " + n.ssid; return true; }
+        Sleep(500);
+    }
+    if (created) WlanDeleteProfile(h, &g, prof.c_str(), nullptr);
+    msg = L"連線逾時或失敗" + wstring(n.saved ? L"（請確認已儲存的設定／密碼是否正確）" : L"（密碼可能錯誤，已移除新建的設定）"); return false;
+}
 // 與「網路連線」資料夾相同：Win32_NetworkAdapter 中 NetConnectionID 不為空者
 static vector<Nic> EnumNics() {
     vector<Nic> out; auto ips = IpMap(); auto wl_ = WlanInfo();
@@ -201,7 +267,7 @@ static vector<Nic> EnumNics() {
                 wstring guid = gv.vt == VT_BSTR ? gv.bstrVal : L""; for (auto& ch : guid) ch = towupper(ch);
                 auto wi = wl_.end(); for (auto q = wl_.begin(); q != wl_.end(); ++q) { wstring k = q->first; for (auto& ch : k) ch = towupper(ch); if (k == guid) { wi = q; break; } }
                 if (wi != wl_.end()) wl = true;
-                nic.type = wl ? L"無線" : L"有線";
+                nic.type = wl ? L"無線" : L"有線"; nic.guid = guid;
                 int st = d.vt == VT_I4 ? d.lVal : -1;
                 if (c.vt == VT_I4 && c.lVal == 22) nic.status = L"已停用";   // CM_PROB_DISABLED
                 else if (st == 2) nic.status = L"已連線";
@@ -495,6 +561,15 @@ static const wchar_t* kHelp[] = {
     L"  apply --nic <name> --profile <id|name>",
     L"      Apply a network profile to an adapter.",
     L"",
+    L"WI-FI (wireless adapters only)",
+    L"  wifi-list --nic <name> [--no-scan] [--json]",
+    L"      Scan and list nearby networks (SSID, signal, security, state).",
+    L"  wifi-connect --nic <name> --ssid <ssid> [--password <text>]",
+    L"      Connect. Saved networks need no password; new WPA2-Personal networks need one.",
+    L"      Note: a password typed on the command line stays in the shell history.",
+    L"  wifi-disconnect --nic <name>",
+    L"      Disconnect the adapter.",
+    L"",
     L"PROFILES (1-20, default 5)",
     L"  profiles [--json]",
     L"      List profiles.",
@@ -549,13 +624,13 @@ static const wchar_t* kHelp[] = {
 static void CliHelp() { for (auto l : kHelp) Out(wstring(l) + L"\r\n"); }
 struct CliArgs { vector<wstring> pos; std::map<wstring, wstring> kv; };
 static bool CliParse(const vector<wstring>& a, CliArgs& r) {
-    static const wchar_t* bools[] = { L"--json", L"--dhcp", L"--static", L"--disabled", L"--enabled" };
-    static const wchar_t* vals[] = { L"--nic", L"--profile", L"--name", L"--ip", L"--mask", L"--gw", L"--dns1", L"--dns2", L"--action", L"--mode", L"--day", L"--time", L"--id" };
+    static const wchar_t* bools[] = { L"--no-scan", L"--json", L"--dhcp", L"--static", L"--disabled", L"--enabled" };
+    static const wchar_t* vals[] = { L"--ssid", L"--password", L"--nic", L"--profile", L"--name", L"--ip", L"--mask", L"--gw", L"--dns1", L"--dns2", L"--action", L"--mode", L"--day", L"--time", L"--id" };
     for (size_t i = 1; i < a.size(); i++) {
         if (a[i].rfind(L"--", 0) != 0) { r.pos.push_back(a[i]); continue; }
         bool ok = false;
         for (auto b : bools) if (a[i] == b) { r.kv[a[i]] = L"1"; ok = true; }
-        for (auto v : vals) if (a[i] == v) { if (i + 1 >= a.size()) { Out(L"參數 " + a[i] + L" 缺少值\r\n"); return false; } r.kv[a[i]] = a[++i]; ok = true; }
+        for (auto v : vals) if (!ok && a[i] == v) { if (i + 1 >= a.size()) { Out(L"參數 " + a[i] + L" 缺少值\r\n"); return false; } wstring k = a[i]; r.kv[k] = a[i + 1]; i++; ok = true; }   // 先取鍵再位移（C++17 賦值右側先求值）
         if (!ok) { Out(L"未知參數：" + a[i] + L"\r\n"); return false; }
     }
     return true;
@@ -703,11 +778,35 @@ static int RunCli(const vector<wstring>& a) {
         }
         return 0;
     }
-    if (cmd != L"show" && cmd != L"enable" && cmd != L"disable" && cmd != L"apply") { Out(L"未知指令：" + a[0] + L"\r\n"); CliHelp(); return 2; }
+    if (cmd != L"wifi-list" && cmd != L"wifi-connect" && cmd != L"wifi-disconnect" && cmd != L"show" && cmd != L"enable" && cmd != L"disable" && cmd != L"apply") { Out(L"未知指令：" + a[0] + L"\r\n"); CliHelp(); return 2; }
     if (!Has(c, L"--nic")) { Out(L"缺少 --nic <名稱>\r\n"); return 2; }
     wstring nicArg = Val(c, L"--nic"), nic; const Nic* sel = nullptr;
     for (auto& n : nics) if (_wcsicmp(n.name.c_str(), nicArg.c_str()) == 0) { nic = n.name; sel = &n; break; }
     if (nic.empty()) { Out(L"找不到網卡：" + nicArg + L"\r\n可用網卡：\r\n"); for (auto& n : nics) Out(L"  " + n.name + L"\r\n"); return 1; }
+    if (cmd == L"wifi-list" || cmd == L"wifi-connect" || cmd == L"wifi-disconnect") {
+        if (sel->type != L"無線" || sel->guid.empty()) { Out(L"這不是無線網卡：" + nic + L"\r\n"); return 1; }
+        if (sel->status == L"已停用") { Out(L"無線網卡已停用，請先 enable\r\n"); return 1; }
+        HANDLE wh; GUID wg; if (!WlanOpenFor(sel->guid, wh, wg)) { Out(L"無法開啟 WLAN 服務\r\n"); return 1; }
+        int rc = 0;
+        if (cmd == L"wifi-disconnect") { WlanDisconnect(wh, &wg, nullptr); Out(L"已要求中斷 " + nic + L"\r\n"); }
+        else {
+            if (!Has(c, L"--no-scan")) { WlanRescan(wh, wg); Sleep(3000); }
+            auto nets = WlanNetworks(wh, wg);
+            if (cmd == L"wifi-list") {
+                if (json) { wstring o = L"["; for (size_t i = 0; i < nets.size(); i++) { const WNet& w = nets[i];
+                    o += wstring(i ? L"," : L"") + L"\r\n  {\"ssid\":\"" + JEsc(w.ssid) + L"\",\"signal\":" + std::to_wstring(w.pct) + L",\"level\":\"" + JEsc(SigTextOf(w.pct).substr(0, 1)) + L"\",\"security\":\"" +
+                         JEsc(SecTextOf(w)) + L"\",\"connected\":" + (w.connected ? L"true" : L"false") + L",\"saved\":" + (w.saved ? L"true" : L"false") + L"}"; }
+                    Out(o + L"\r\n]\r\n"); }
+                else { Out(L"SSID\t訊號\t安全性\t狀態\r\n"); for (auto& w : nets) Out(w.ssid + L"\t" + SigTextOf(w.pct) + L"\t" + SecTextOf(w) + L"\t" + (w.connected ? L"已連線" : w.saved ? L"已儲存" : L"") + L"\r\n"); }
+            } else {
+                if (!Has(c, L"--ssid")) { Out(L"缺少 --ssid <名稱>\r\n"); rc = 2; }
+                else { const WNet* t = nullptr; for (auto& w : nets) if (w.ssid == Val(c, L"--ssid")) t = &w;
+                    if (!t) { Out(L"找不到網路：" + Val(c, L"--ssid") + L"（可先用 wifi-list 查看）\r\n"); rc = 1; }
+                    else { wstring m; bool ok = WlanConnectNet(wh, wg, *t, Val(c, L"--password"), m); Out(m + L"\r\n"); rc = ok ? 0 : 1; } }
+            }
+        }
+        WlanCloseHandle(wh, nullptr); return rc;
+    }
     if (cmd == L"show") { Out(L"名稱：" + sel->name + L"\r\n類型：" + sel->type + L"\r\n狀態：" + sel->status + L"\r\n" + sel->detail + L"\r\n"); return 0; }
     if (cmd == L"apply") {
         if (!Has(c, L"--profile")) { Out(L"缺少 --profile <編號|名稱>\r\n"); return 2; }
@@ -717,6 +816,104 @@ static int RunCli(const vector<wstring>& a) {
     bool en = cmd == L"enable";
     int rc = RunCmd(L"interface set interface name=\"" + nic + L"\" admin=" + (en ? L"enabled" : L"disabled"));
     Out(rc ? L"操作失敗（請確認以系統管理員身分執行）\r\n" : (en ? L"已啟用 " : L"已停用 ") + nic + L"\r\n"); return rc ? 1 : 0;
+}
+
+// ---------- 連接無線網路對話框（雙擊無線網卡） ----------
+static void DrawBtn(DRAWITEMSTRUCT* d) {
+    COLORREF c = g_btnClr[d->CtlID]; if (d->itemState & ODS_SELECTED) c = RGB(GetRValue(c) / 2, GetGValue(c) / 2, GetBValue(c) / 2);
+    if (d->itemState & ODS_DISABLED) c = RGB(170,170,170);
+    HBRUSH b = CreateSolidBrush(c); FillRect(d->hDC, &d->rcItem, b); DeleteObject(b);
+    wchar_t t[64]; GetWindowTextW(d->hwndItem, t, 64);
+    SetBkMode(d->hDC, TRANSPARENT); SetTextColor(d->hDC, RGB(255,255,255));
+    DrawTextW(d->hDC, t, -1, &d->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+enum { WD_LIST = 2001, WD_PWD, WD_SHOW, WD_CONNECT, WD_DISC, WD_SCAN, WD_CLOSE, WD_STATUS, WD_CUR, WD_TM = 77 };
+struct WifiDlg { HWND hw = nullptr, list = nullptr; wstring nic, guid; GUID g{}; HANDLE h = nullptr; vector<WNet> nets; bool done = false; };
+static WifiDlg* g_wd = nullptr;
+static HWND WD(int id) { return GetDlgItem(g_wd->hw, id); }
+static void WdStatus(const wstring& t) { SetWindowTextW(WD(WD_STATUS), t.c_str()); UpdateWindow(WD(WD_STATUS)); }
+static void WdRefresh() {
+    int sel = ListView_GetNextItem(g_wd->list, -1, LVNI_SELECTED); wstring keep = (sel >= 0 && sel < (int)g_wd->nets.size()) ? g_wd->nets[sel].ssid : L"";
+    g_wd->nets = WlanNetworks(g_wd->h, g_wd->g); ListView_DeleteAllItems(g_wd->list); wstring cur = L"目前未連線", cursel;
+    for (int i = 0; i < (int)g_wd->nets.size(); i++) { WNet& w = g_wd->nets[i];
+        LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = i; it.pszText = (LPWSTR)w.ssid.c_str(); ListView_InsertItem(g_wd->list, &it);
+        wstring sg = SigTextOf(w.pct), sc = SecTextOf(w), st = w.connected ? L"已連線" : w.saved ? L"已儲存" : L"";
+        ListView_SetItemText(g_wd->list, i, 1, (LPWSTR)sg.c_str()); ListView_SetItemText(g_wd->list, i, 2, (LPWSTR)sc.c_str()); ListView_SetItemText(g_wd->list, i, 3, (LPWSTR)st.c_str());
+        if (w.connected) cur = L"目前連線：" + w.ssid + L"（" + sg + L"）";
+        if (w.ssid == keep) ListView_SetItemState(g_wd->list, i, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    }
+    SetWindowTextW(WD(WD_CUR), cur.c_str());
+}
+static void WdConnect() {
+    int i = ListView_GetNextItem(g_wd->list, -1, LVNI_SELECTED); if (i < 0 || i >= (int)g_wd->nets.size()) { WdStatus(L"請先選取一個網路"); return; }
+    WNet n = g_wd->nets[i]; if (n.connected) { WdStatus(L"已連線到 " + n.ssid); return; }
+    wchar_t pw[130]; GetWindowTextW(WD(WD_PWD), pw, 130);
+    WdStatus(L"連線中…（最多 15 秒）"); SetCursor(LoadCursorW(nullptr, IDC_WAIT)); wstring m; bool ok = WlanConnectNet(g_wd->h, g_wd->g, n, pw, m);
+    SecureZeroMemory(pw, sizeof pw); if (ok) SetWindowTextW(WD(WD_PWD), L"");
+    WdRefresh(); WdStatus(m); RefreshNics(true);
+}
+static LRESULT CALLBACK WifiProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_CREATE: {
+        g_wd->hw = h; auto mk = [&](const wchar_t* cls, const wchar_t* t, DWORD st, int x, int y, int cw, int ch, int id, COLORREF c = 0) {
+            HWND k = CreateWindowExW(0, cls, t, WS_CHILD | WS_VISIBLE | st, x, y, cw, ch, h, (HMENU)(INT_PTR)id, nullptr, nullptr); if (c) g_btnClr[id] = c; return k; };
+        mk(L"STATIC", L"", SS_LEFT, 10, 10, 620, 24, WD_CUR);
+        g_wd->list = mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 10, 40, 620, 230, WD_LIST);
+        ListView_SetExtendedListViewStyle(g_wd->list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+        const wchar_t* cn[] = { L"網路名稱 (SSID)", L"訊號", L"安全性", L"狀態" }; int cw[] = { 250, 110, 130, 110 };
+        for (int i = 0; i < 4; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_wd->list, i, &c); }
+        mk(L"STATIC", L"密碼（新網路才需要）：", SS_LEFT, 10, 284, 190, 24, 0);
+        mk(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD | WS_TABSTOP, 205, 281, 240, 26, WD_PWD);
+        mk(L"BUTTON", L"顯示密碼", BS_AUTOCHECKBOX | WS_TABSTOP, 460, 283, 150, 26, WD_SHOW);
+        mk(L"BUTTON", L"連線", BS_OWNERDRAW | WS_TABSTOP, 10, 325, 120, 34, WD_CONNECT, RGB(16,137,62));
+        mk(L"BUTTON", L"中斷連線", BS_OWNERDRAW | WS_TABSTOP, 140, 325, 120, 34, WD_DISC, RGB(196,43,28));
+        mk(L"BUTTON", L"重新掃描", BS_OWNERDRAW | WS_TABSTOP, 270, 325, 120, 34, WD_SCAN, RGB(0,120,215));
+        mk(L"BUTTON", L"關閉", BS_OWNERDRAW | WS_TABSTOP, 510, 325, 120, 34, WD_CLOSE, RGB(96,96,96));
+        mk(L"STATIC", L"雙擊網路或按「連線」。", SS_LEFT, 10, 372, 620, 24, WD_STATUS);
+        EnumChildWindows(h, [](HWND c, LPARAM) -> BOOL { SendMessageW(c, WM_SETFONT, (WPARAM)g_font, TRUE); return TRUE; }, 0);
+        return 0; }
+    case WM_DRAWITEM: { auto d = (DRAWITEMSTRUCT*)l; if (d->CtlType == ODT_BUTTON) { DrawBtn(d); return TRUE; } break; }
+    case WM_CTLCOLORSTATIC: { HDC dc = (HDC)w; SetBkMode(dc, TRANSPARENT); SetTextColor(dc, (HWND)l == WD(WD_STATUS) ? RGB(180,60,0) : RGB(20,60,140)); return (LRESULT)GetSysColorBrush(COLOR_BTNFACE); }
+    case WM_NOTIFY: {
+        NMHDR* nh = (NMHDR*)l;
+        if (nh->idFrom == WD_LIST && nh->code == NM_DBLCLK) { WdConnect(); return 0; }
+        if (nh->idFrom == WD_LIST && nh->code == NM_CUSTOMDRAW) {
+            auto cd = (NMLVCUSTOMDRAW*)l;
+            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
+            if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->nmcd.dwItemSpec < g_wd->nets.size()) {
+                const WNet& n = g_wd->nets[cd->nmcd.dwItemSpec];
+                if (cd->iSubItem == 1) { int lv = SigLevelOf(n.pct); cd->clrText = lv == 1 ? RGB(0,140,40) : lv == 2 ? RGB(215,110,0) : RGB(200,30,30); return CDRF_NEWFONT; }
+                if (cd->iSubItem == 3 && n.connected) { cd->clrText = RGB(0,140,40); return CDRF_NEWFONT; }
+            }
+            return CDRF_DODEFAULT;
+        }
+        return 0; }
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case WD_CONNECT: WdConnect(); break;
+        case WD_DISC: WlanDisconnect(g_wd->h, &g_wd->g, nullptr); Sleep(800); WdRefresh(); WdStatus(L"已要求中斷連線"); RefreshNics(true); break;
+        case WD_SCAN: WlanRescan(g_wd->h, g_wd->g); WdStatus(L"掃描中…（約 3 秒）"); SetTimer(h, WD_TM, 3000, nullptr); break;
+        case WD_SHOW: SendMessageW(WD(WD_PWD), EM_SETPASSWORDCHAR, SendMessageW(WD(WD_SHOW), BM_GETCHECK, 0, 0) == BST_CHECKED ? 0 : L'\u25CF', 0); InvalidateRect(WD(WD_PWD), nullptr, TRUE); break;
+        case WD_CLOSE: g_wd->done = true; break;
+        }
+        return 0;
+    case WM_TIMER: if (w == WD_TM) { KillTimer(h, WD_TM); WdRefresh(); WdStatus(L"掃描完成"); } return 0;
+    case WM_CLOSE: g_wd->done = true; return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+static void ShowWifiDialog(HWND parent, const Nic& n) {
+    WifiDlg d; d.nic = n.name; d.guid = n.guid; g_wd = &d;
+    if (!WlanOpenFor(n.guid, d.h, d.g)) { SetStatus(L"無法開啟 WLAN 服務"); g_wd = nullptr; return; }
+    static bool reg = false; if (!reg) { reg = true; WNDCLASSW wc{}; wc.lpfnWndProc = WifiProc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"NicSwitchWifi";
+        wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1)); RegisterClassW(&wc); }
+    RECT r{ 0, 0, 640, 405 }; DWORD st = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU; AdjustWindowRect(&r, st, FALSE); RECT pr; GetWindowRect(parent, &pr);
+    HWND hw = CreateWindowW(L"NicSwitchWifi", (L"連接無線網路 - " + n.name).c_str(), st, pr.left + 40, pr.top + 40, r.right - r.left, r.bottom - r.top, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!hw) { WlanCloseHandle(d.h, nullptr); g_wd = nullptr; return; }
+    EnableWindow(parent, FALSE); ShowWindow(hw, SW_SHOW); WlanRescan(d.h, d.g); WdRefresh(); WdStatus(L"掃描中…（約 3 秒）"); SetTimer(hw, WD_TM, 3000, nullptr);
+    MSG m; while (!d.done && GetMessageW(&m, nullptr, 0, 0) > 0) { if (!IsDialogMessageW(hw, &m)) { TranslateMessage(&m); DispatchMessageW(&m); } }
+    EnableWindow(parent, TRUE); DestroyWindow(hw); WlanCloseHandle(d.h, nullptr); g_wd = nullptr; SetForegroundWindow(parent);
 }
 
 static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -869,6 +1066,12 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (i == g_sortCol) hi.fmt |= g_sortAsc ? HDF_SORTUP : HDF_SORTDOWN; Header_SetItem(hd, i, &hi); }
         }
         else if (nh->idFrom == ID_S_LIST && nh->code == LVN_ITEMCHANGED && (((NMLISTVIEW*)l)->uChanged & LVIF_STATE) && (((NMLISTVIEW*)l)->uNewState & LVIS_SELECTED)) LoadSchedUi();
+        else if (nh->idFrom == ID_LIST && nh->code == NM_DBLCLK) {
+            int i = SelNic(); if (i >= 0 && i < (int)g_nics.size()) { Nic n = g_nics[i];
+                if (n.type != L"無線" || n.guid.empty()) SetStatus(L"雙擊連線僅適用於無線網卡");
+                else if (n.status == L"已停用") SetStatus(L"無線網卡已停用，請先按「啟用網卡」");
+                else ShowWifiDialog(h, n); }
+        }
         else if (nh->idFrom == ID_LIST && nh->code == LVN_ITEMCHANGED && (((NMLISTVIEW*)l)->uChanged & LVIF_STATE)) ShowDetail();
         return 0; }
     case WM_DRAWITEM: {
@@ -882,15 +1085,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             DrawTextW(d->hDC, t, -1, &d->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             return TRUE;
         }
-        if (d->CtlType == ODT_BUTTON) {
-            COLORREF c = g_btnClr[d->CtlID]; if (d->itemState & ODS_SELECTED) c = RGB(GetRValue(c) / 2, GetGValue(c) / 2, GetBValue(c) / 2);
-            if (d->itemState & ODS_DISABLED) c = RGB(170,170,170);
-            HBRUSH b = CreateSolidBrush(c); FillRect(d->hDC, &d->rcItem, b); DeleteObject(b);
-            wchar_t t[64]; GetWindowTextW(d->hwndItem, t, 64);
-            SetBkMode(d->hDC, TRANSPARENT); SetTextColor(d->hDC, RGB(255,255,255));
-            DrawTextW(d->hDC, t, -1, &d->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            return TRUE;
-        }
+        if (d->CtlType == ODT_BUTTON) { DrawBtn(d); return TRUE; }
         break; }
     case WM_CTLCOLORSTATIC: {
         HDC dc = (HDC)w; SetBkMode(dc, TRANSPARENT);
