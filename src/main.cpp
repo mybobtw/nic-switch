@@ -31,7 +31,7 @@
 using std::wstring; using std::vector;
 
 enum { ID_TAB = 100, ID_LIST, ID_DETAIL, ID_APPLYSEL, ID_BTN_APPLY, ID_BTN_ENABLE, ID_BTN_DISABLE, ID_BTN_REFRESH,
-       ID_P_SEL, ID_P_NAME, ID_P_DHCP, ID_P_IP, ID_P_MASK, ID_P_GW, ID_P_DNS1, ID_P_DNS2, ID_P_SAVE,
+       ID_P_SEL, ID_P_NAME, ID_P_DHCP, ID_P_IP, ID_P_MASK, ID_P_GW, ID_P_DNS1, ID_P_DNS2, ID_P_SAVE, ID_P_ADD, ID_P_DEL,
        ID_S_EN, ID_S_NIC, ID_S_PROF, ID_S_MODE, ID_S_DAY, ID_S_HH, ID_S_MM, ID_S_SAVE,
        ID_O_AUTO, ID_STATUS, ID_TM_POLL = 900, ID_TM_SCHED, ID_TRAY_SHOW = 950, ID_TRAY_EXIT };
 const UINT WM_TRAY = WM_APP + 1;
@@ -42,7 +42,10 @@ struct Nic { wstring name, desc, type, ip, status, detail; };
 struct Info { wstring ip, detail; };
 static int g_sortCol = -1; static bool g_sortAsc = true;
 
-static Prof g_prof[3];
+static vector<Prof> g_prof;
+static const int MAX_PROF = 20;
+static Prof NewProf(int n) { Prof p; p.name = L"方案" + std::to_wstring(n); p.mask = L"255.255.255.0"; return p; }
+static Prof& CurProf(int i) { return g_prof[std::max(0, std::min(i, (int)g_prof.size() - 1))]; }
 static Sched g_s;
 static vector<Nic> g_nics;
 static wstring g_sig, g_cfg;
@@ -78,22 +81,27 @@ static wstring Attr(X::IXMLDOMNodePtr n, const wchar_t* a, const wchar_t* def = 
     return v.vt == VT_BSTR ? wstring((BSTR)v.bstrVal) : wstring(def); }
 static int AttrI(X::IXMLDOMNodePtr n, const wchar_t* a, int d) { wstring s = Attr(n, a, L""); return s.empty() ? d : _wtoi(s.c_str()); }
 static void LoadCfg() {
-    for (int i = 0; i < 3; i++) g_prof[i].name = L"方案" + std::to_wstring(i + 1), g_prof[i].mask = L"255.255.255.0";
+    for (int i = 1; i <= 5; i++) g_prof.push_back(NewProf(i));   // 預設五組
     X::IXMLDOMDocument2Ptr d; if (FAILED(d.CreateInstance(__uuidof(X::DOMDocument60)))) return;
     d->async = VARIANT_FALSE; if (d->load(_variant_t(g_cfg.c_str())) != VARIANT_TRUE) return;
-    for (int i = 0; i < 3; i++) {
-        X::IXMLDOMNodePtr n = d->selectSingleNode((L"/Config/Profiles/Profile[@id='" + std::to_wstring(i + 1) + L"']").c_str()); if (!n) continue;
-        Prof& p = g_prof[i]; p.name = Attr(n, L"name", p.name.c_str()); p.dhcp = AttrI(n, L"dhcp", 1) != 0;
-        p.ip = Attr(n, L"ip"); p.mask = Attr(n, L"mask", L"255.255.255.0"); p.gw = Attr(n, L"gateway"); p.dns1 = Attr(n, L"dns1"); p.dns2 = Attr(n, L"dns2");
+    X::IXMLDOMNodeListPtr pl = d->selectNodes(L"/Config/Profiles/Profile");
+    if (pl && pl->length > 0) {
+        g_prof.clear();
+        for (long i = 0; i < pl->length && i < MAX_PROF; i++) {
+            X::IXMLDOMNodePtr n = pl->item[i]; Prof p = NewProf(i + 1);
+            p.name = Attr(n, L"name", p.name.c_str()); p.dhcp = AttrI(n, L"dhcp", 1) != 0;
+            p.ip = Attr(n, L"ip"); p.mask = Attr(n, L"mask", L"255.255.255.0"); p.gw = Attr(n, L"gateway"); p.dns1 = Attr(n, L"dns1"); p.dns2 = Attr(n, L"dns2");
+            g_prof.push_back(p);
+        }
     }
     X::IXMLDOMNodePtr n = d->selectSingleNode(L"/Config/Schedule");
     if (n) { g_s.en = AttrI(n, L"enabled", 0) != 0; g_s.nic = Attr(n, L"nic"); g_s.prof = AttrI(n, L"profile", 0); g_s.mode = AttrI(n, L"mode", 0);
         g_s.day = AttrI(n, L"day", 1); g_s.hh = AttrI(n, L"hour", 8); g_s.mm = AttrI(n, L"minute", 0); }
-    if (g_s.prof < 0 || g_s.prof > 2) g_s.prof = 0;
+    if (g_s.prof < 0 || g_s.prof >= (int)g_prof.size()) g_s.prof = 0;
 }
 static void SaveAll() {
     wstring x = L"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<Config>\r\n  <Profiles>\r\n";
-    for (int i = 0; i < 3; i++) { Prof& p = g_prof[i];
+    for (int i = 0; i < (int)g_prof.size(); i++) { Prof& p = g_prof[i];
         x += L"    <Profile id=\"" + std::to_wstring(i + 1) + L"\" name=\"" + Esc(p.name) + L"\" dhcp=\"" + (p.dhcp ? L"1" : L"0") + L"\" ip=\"" + Esc(p.ip) +
              L"\" mask=\"" + Esc(p.mask) + L"\" gateway=\"" + Esc(p.gw) + L"\" dns1=\"" + Esc(p.dns1) + L"\" dns2=\"" + Esc(p.dns2) + L"\"/>\r\n"; }
     x += L"  </Profiles>\r\n  <Schedule enabled=\"" + wstring(g_s.en ? L"1" : L"0") + L"\" nic=\"" + Esc(g_s.nic) + L"\" profile=\"" + std::to_wstring(g_s.prof) +
@@ -257,14 +265,14 @@ static HWND Cmb(int pg, int x, int y, int w, int id) { return Mk(pg, L"COMBOBOX"
 static void AddItems(int id, std::initializer_list<const wchar_t*> l) { for (auto s : l) SendMessageW(H(id), CB_ADDSTRING, 0, (LPARAM)s); }
 static void RefreshProfCombos() {
     for (int id : { ID_APPLYSEL, ID_P_SEL, ID_S_PROF }) {
-        int c = (int)SendMessageW(H(id), CB_GETCURSEL, 0, 0); if (c < 0) c = 0;
+        int c = (int)SendMessageW(H(id), CB_GETCURSEL, 0, 0); if (c < 0) c = 0; if (c >= (int)g_prof.size()) c = (int)g_prof.size() - 1;
         SendMessageW(H(id), CB_RESETCONTENT, 0, 0);
         for (auto& p : g_prof) SendMessageW(H(id), CB_ADDSTRING, 0, (LPARAM)p.name.c_str());
         SendMessageW(H(id), CB_SETCURSEL, c, 0);
     }
 }
 static void LoadProfUi() {
-    int i = (int)SendMessageW(H(ID_P_SEL), CB_GETCURSEL, 0, 0); if (i < 0) return; Prof& p = g_prof[i];
+    int i = (int)SendMessageW(H(ID_P_SEL), CB_GETCURSEL, 0, 0); if (i < 0) return; Prof& p = CurProf(i);
     SetWindowTextW(H(ID_P_NAME), p.name.c_str()); SendMessageW(H(ID_P_DHCP), BM_SETCHECK, p.dhcp, 0);
     SetWindowTextW(H(ID_P_IP), p.ip.c_str()); SetWindowTextW(H(ID_P_MASK), p.mask.c_str());
     SetWindowTextW(H(ID_P_GW), p.gw.c_str()); SetWindowTextW(H(ID_P_DNS1), p.dns1.c_str()); SetWindowTextW(H(ID_P_DNS2), p.dns2.c_str());
@@ -309,17 +317,18 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"IPv4", L"說明" }; int cw[] = { 130, 60, 100, 120, 290 };
         for (int i = 0; i < 5; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_list, i, &c); }
         Lbl(0, L"套用方案：", 20, 262, 90); Cmb(0, 115, 262, 200, ID_APPLYSEL);
-        Btn(0, L"套用到選取網卡", 325, 260, 150, ID_BTN_APPLY, RGB(0,120,215));
+        Btn(0, L"套用方案", 325, 260, 150, ID_BTN_APPLY, RGB(0,120,215));
         Btn(0, L"啟用網卡", 485, 260, 110, ID_BTN_ENABLE, RGB(16,137,62));
         Btn(0, L"停用網卡", 605, 260, 110, ID_BTN_DISABLE, RGB(196,43,28));
-        Btn(0, L"重新整理", 20, 300, 110, ID_BTN_REFRESH, RGB(96,96,96));
-        Lbl(0, L"網卡參數：", 150, 302, 100);
+        Lbl(0, L"網卡參數：", 20, 298, 100);
+        Btn(0, L"重新整理", 130, 300, 110, ID_BTN_REFRESH, RGB(96,96,96));
         { HWND dl = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 342, 720, 178, ID_DETAIL);
           ListView_SetExtendedListViewStyle(dl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
           LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 140; ListView_InsertColumn(dl, 0, &c);
           c.pszText = (LPWSTR)L"內容"; c.cx = 560; ListView_InsertColumn(dl, 1, &c); }
         // page 1
         Lbl(1, L"選擇方案：", 40, 60); Cmb(1, 170, 60, 220, ID_P_SEL);
+        Btn(1, L"新增方案", 400, 58, 100, ID_P_ADD, RGB(0,120,215)); Btn(1, L"刪除方案", 510, 58, 100, ID_P_DEL, RGB(196,43,28));
         Lbl(1, L"方案名稱：", 40, 96); Edt(1, 170, 96, 220, ID_P_NAME);
         Mk(1, L"BUTTON", L"使用 DHCP（自動取得）", BS_AUTOCHECKBOX | WS_TABSTOP, 170, 132, 260, 26, ID_P_DHCP);
         Lbl(1, L"IP 位址：", 40, 168); Edt(1, 170, 168, 220, ID_P_IP);
@@ -429,15 +438,26 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int s = SelNic(); if (s < 0 || s >= (int)g_nics.size()) { SetStatus(L"請先選取網卡"); break; }
             const wstring nm = g_nics[s].name; wstring r;
             SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-            if (id == ID_BTN_APPLY) r = ApplyProfile(nm, g_prof[std::max(0, (int)SendMessageW(H(ID_APPLYSEL), CB_GETCURSEL, 0, 0))]);
+            if (id == ID_BTN_APPLY) r = ApplyProfile(nm, CurProf((int)SendMessageW(H(ID_APPLYSEL), CB_GETCURSEL, 0, 0)));
             else { bool en = id == ID_BTN_ENABLE;
                 r = RunCmd(L"interface set interface name=\"" + nm + L"\" admin=" + (en ? L"enabled" : L"disabled")) ? L"操作失敗" : (en ? L"已啟用 " : L"已停用 ") + nm; }
             Sleep(800); RefreshNics(true); SetStatus(r); break; }
         case ID_P_SEL: if (ev == CBN_SELCHANGE) LoadProfUi(); break;
         case ID_P_DHCP: if (ev == BN_CLICKED) { bool d = SendMessageW(H(ID_P_DHCP), BM_GETCHECK, 0, 0) == BST_CHECKED;
             for (int i = ID_P_IP; i <= ID_P_DNS2; i++) EnableWindow(H(i), !d); } break;
+        case ID_P_ADD: {
+            if ((int)g_prof.size() >= MAX_PROF) { SetStatus(L"方案數已達上限 20 組"); break; }
+            g_prof.push_back(NewProf((int)g_prof.size() + 1)); SaveAll(); RefreshProfCombos();
+            SendMessageW(H(ID_P_SEL), CB_SETCURSEL, g_prof.size() - 1, 0); LoadProfUi(); SetStatus(L"已新增方案（目前 " + std::to_wstring(g_prof.size()) + L" 組）"); break; }
+        case ID_P_DEL: {
+            int i = (int)SendMessageW(H(ID_P_SEL), CB_GETCURSEL, 0, 0);
+            if (g_prof.size() <= 1) { SetStatus(L"至少保留一組方案"); break; }
+            if (i < 0 || MessageBoxW(h, (L"刪除「" + g_prof[i].name + L"」？").c_str(), L"刪除方案", MB_YESNO | MB_ICONQUESTION) != IDYES) break;
+            g_prof.erase(g_prof.begin() + i);
+            if (g_s.prof == i) g_s.prof = 0; else if (g_s.prof > i) g_s.prof--;
+            SaveAll(); RefreshProfCombos(); LoadProfUi(); SetStatus(L"已刪除方案"); break; }
         case ID_P_SAVE: {
-            int i = (int)SendMessageW(H(ID_P_SEL), CB_GETCURSEL, 0, 0); if (i < 0) break; Prof& p = g_prof[i];
+            int i = (int)SendMessageW(H(ID_P_SEL), CB_GETCURSEL, 0, 0); if (i < 0) break; Prof& p = CurProf(i);
             Prof q = p; q.name = Txt(ID_P_NAME); q.dhcp = SendMessageW(H(ID_P_DHCP), BM_GETCHECK, 0, 0) == BST_CHECKED;
             q.ip = Txt(ID_P_IP); q.mask = Txt(ID_P_MASK); q.gw = Txt(ID_P_GW); q.dns1 = Txt(ID_P_DNS1); q.dns2 = Txt(ID_P_DNS2);
             if (q.name.empty()) q.name = p.name;
@@ -465,7 +485,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             bool hit = t.wHour == g_s.hh && t.wMinute == g_s.mm && (g_s.mode == 0 || t.wDayOfWeek == g_s.day);
             int key = t.wDay * 1440 + t.wHour * 60 + t.wMinute;
             if (hit && key != g_lastFire) { g_lastFire = key;
-                SetStatus(L"[排程] " + ApplyProfile(g_s.nic, g_prof[g_s.prof])); RefreshNics(true); }
+                SetStatus(L"[排程] " + ApplyProfile(g_s.nic, CurProf(g_s.prof))); RefreshNics(true); }
         }
         return 0;
     case WM_TRAY:
