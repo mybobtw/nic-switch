@@ -311,6 +311,22 @@ static int RunExe(const wstring& exe, const wstring& args) {
 static wstring SysExe(const wchar_t* n) { wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); return wstring(sys) + L"\\" + n; }
 static wstring TaskName(int id) { return L"\\NicSwitch\\Sched_" + std::to_wstring(id); }
 static void TaskDelete(int id) { RunExe(SysExe(L"schtasks.exe"), L"/Delete /TN \"" + TaskName(id) + L"\" /F"); }
+// 查詢 Windows 工作排程器中該工作的「下次執行」時間；未建立回傳 L"未建立"
+static wstring TaskNextRun(int id) {
+    SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, TRUE }; HANDLE rd, wr; if (!CreatePipe(&rd, &wr, &sa, 0)) return L"?";
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    wstring cmd = L"\"" + SysExe(L"schtasks.exe") + L"\" /Query /FO CSV /NH /TN \"" + TaskName(id) + L"\"";
+    STARTUPINFOW si{ sizeof si }; si.dwFlags = STARTF_USESTDHANDLES; si.hStdOutput = wr; si.hStdError = wr; PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) { CloseHandle(rd); CloseHandle(wr); return L"?"; }
+    CloseHandle(wr); std::string o; char b[512]; DWORD n;
+    while (ReadFile(rd, b, sizeof b, &n, nullptr) && n) o.append(b, n);
+    WaitForSingleObject(pi.hProcess, 10000); DWORD ec = 1; GetExitCodeProcess(pi.hProcess, &ec);
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(rd);
+    if (ec != 0) return L"未建立";
+    int w = MultiByteToWideChar(CP_OEMCP, 0, o.c_str(), (int)o.size(), nullptr, 0); wstring u(w, 0); MultiByteToWideChar(CP_OEMCP, 0, o.c_str(), (int)o.size(), &u[0], w);
+    size_t a = u.find(L"\",\""); if (a == wstring::npos) return L"?"; a += 3; size_t e = u.find(L"\",\"", a); if (e == wstring::npos) return L"?";
+    wstring t = u.substr(a, e - a); return t == L"N/A" || t == L"不適用" ? L"-" : t;
+}
 static bool TaskCreate(const Sched& e) {
     static const wchar_t* dn[] = { L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday" };
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -398,6 +414,7 @@ static void RefreshSchedList() {
         LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = i; it.pszText = (LPWSTR)(e.en ? L"是" : L"否"); ListView_InsertItem(l, &it);
         ListView_SetItemText(l, i, 1, (LPWSTR)ActName(e.action)); ListView_SetItemText(l, i, 2, (LPWSTR)e.nic.c_str());
         ListView_SetItemText(l, i, 3, (LPWSTR)pr.c_str()); ListView_SetItemText(l, i, 4, (LPWSTR)md.c_str()); ListView_SetItemText(l, i, 5, tm);
+        wstring nx = e.en ? TaskNextRun(e.id) : L"（未啟用）"; ListView_SetItemText(l, i, 6, (LPWSTR)nx.c_str());
     }
 }
 static void LoadSchedUi() {
@@ -468,8 +485,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // page 2
         { HWND sl = Mk(2, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 170, ID_S_LIST);
           ListView_SetExtendedListViewStyle(sl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-          const wchar_t* sn[] = { L"啟用", L"動作", L"網卡", L"方案", L"週期", L"時間" }; int sw[] = { 60, 100, 220, 130, 130, 80 };
-          for (int i = 0; i < 6; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)sn[i]; c.cx = sw[i]; ListView_InsertColumn(sl, i, &c); } }
+          const wchar_t* sn[] = { L"啟用", L"動作", L"網卡", L"方案", L"週期", L"時間", L"下次執行（Windows 工作排程器）" }; int sw[] = { 55, 90, 150, 100, 100, 60, 165 };
+          for (int i = 0; i < 7; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)sn[i]; c.cx = sw[i]; ListView_InsertColumn(sl, i, &c); } }
         Lbl(2, L"動作：", 20, 236, 60); Cmb(2, 80, 236, 130, ID_S_ACT);
         Lbl(2, L"網卡：", 225, 236, 60); Cmb(2, 285, 236, 230, ID_S_NIC);
         Lbl(2, L"方案：", 530, 236, 60); Cmb(2, 590, 236, 150, ID_S_PROF);
@@ -477,9 +494,9 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Lbl(2, L"星期：", 200, 276, 60); Cmb(2, 260, 276, 100, ID_S_DAY);
         Lbl(2, L"時間：", 380, 276, 60); Edt(2, 440, 276, 45, ID_S_HH); Lbl(2, L":", 490, 276, 10); Edt(2, 505, 276, 45, ID_S_MM);
         Mk(2, L"BUTTON", L"啟用此排程", BS_AUTOCHECKBOX | WS_TABSTOP, 580, 278, 160, 26, ID_S_EN);
-        Btn(2, L"新增排程", 20, 322, 110, ID_S_ADD, RGB(16,137,62));
-        Btn(2, L"更新選取", 140, 322, 110, ID_S_UPD, RGB(202,80,16));
-        Btn(2, L"刪除選取", 260, 322, 110, ID_S_DEL, RGB(196,43,28));
+        Btn(2, L"確定新增", 20, 322, 110, ID_S_ADD, RGB(16,137,62));
+        Btn(2, L"確定修改", 140, 322, 110, ID_S_UPD, RGB(202,80,16));
+        Btn(2, L"刪除", 260, 322, 110, ID_S_DEL, RGB(196,43,28));
         Mk(2, L"STATIC", L"排程交由 Windows 工作排程器執行（工作名稱 \\NicSwitch\\Sched_編號），程式不需常駐；電腦睡眠或關機而錯過時，會在開機或喚醒後補跑。", SS_LEFT, 20, 370, 720, 50, 0);
         // page 3
         Mk(3, L"BUTTON", L"隨 Windows 開機自動啟動（啟動後隱藏至系統匣）", BS_AUTOCHECKBOX | WS_TABSTOP, 40, 60, 500, 26, ID_O_AUTO);
@@ -646,11 +663,14 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ID_S_MODE: if (ev == CBN_SELCHANGE) EnableWindow(H(ID_S_DAY), SendMessageW(H(ID_S_MODE), CB_GETCURSEL, 0, 0) == 1); break;
         case ID_S_ACT: if (ev == CBN_SELCHANGE) EnableWindow(H(ID_S_PROF), SendMessageW(H(ID_S_ACT), CB_GETCURSEL, 0, 0) == 0); break;
         case ID_S_ADD: { Sched e; if (!ReadSchedUi(e)) break; e.id = g_nextId++; g_sch.push_back(e); SaveAll();
-            bool ok = TaskSync(e); RefreshSchedList(); SetStatus(ok ? L"已新增排程並寫入 Windows 工作排程器" : L"已新增排程，但寫入工作排程器失敗"); break; }
+            bool ok = TaskSync(e); RefreshSchedList(); wstring nx = ok && e.en ? TaskNextRun(e.id) : L"";
+            SetStatus(ok ? L"排程已建立" : L"寫入工作排程器失敗");
+            MessageBoxW(h, ok ? (L"排程已建立並啟用。\r\n下次執行：" + nx).c_str() : L"已儲存設定，但寫入 Windows 工作排程器失敗（請確認以系統管理員身分執行）。", L"排程", ok ? MB_ICONINFORMATION : MB_ICONWARNING); break; }
         case ID_S_UPD: { int i = SelSch(); if (i < 0 || i >= (int)g_sch.size()) { SetStatus(L"請先選取排程"); break; }
             Sched e = g_sch[i]; if (!ReadSchedUi(e)) break; g_sch[i] = e; SaveAll();
             bool ok = TaskSync(e); RefreshSchedList(); ListView_SetItemState(H(ID_S_LIST), i, LVIS_SELECTED, LVIS_SELECTED);
-            SetStatus(ok ? L"已更新排程" : L"已更新排程，但寫入工作排程器失敗"); break; }
+            SetStatus(ok ? L"排程已更新" : L"寫入工作排程器失敗");
+            MessageBoxW(h, ok ? L"排程已更新。" : L"已儲存設定，但寫入 Windows 工作排程器失敗。", L"排程", ok ? MB_ICONINFORMATION : MB_ICONWARNING); break; }
         case ID_S_DEL: { int i = SelSch(); if (i < 0 || i >= (int)g_sch.size()) { SetStatus(L"請先選取排程"); break; }
             TaskDelete(g_sch[i].id); g_sch.erase(g_sch.begin() + i); SaveAll(); RefreshSchedList(); SetStatus(L"已刪除排程"); break; }
         case ID_O_AUTO: if (ev == BN_CLICKED) AutoSet(SendMessageW(H(ID_O_AUTO), BM_GETCHECK, 0, 0) == BST_CHECKED); break;
