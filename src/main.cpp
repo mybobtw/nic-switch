@@ -360,6 +360,20 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0; }
     case WM_NOTIFY: {
         NMHDR* nh = (NMHDR*)l;
+        if (nh->idFrom == ID_DETAIL && nh->code == NM_CUSTOMDRAW) {   // 加深列與欄隔線
+            auto cd = (NMLVCUSTOMDRAW*)l;
+            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYPOSTPAINT;
+            if (cd->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT) {
+                RECT rc; ListView_GetItemRect(nh->hwndFrom, (int)cd->nmcd.dwItemSpec, &rc, LVIR_BOUNDS);
+                HPEN pn = CreatePen(PS_SOLID, 1, RGB(120,120,120)); HGDIOBJ old = SelectObject(cd->nmcd.hdc, pn);
+                int cx = ListView_GetColumnWidth(nh->hwndFrom, 0);
+                MoveToEx(cd->nmcd.hdc, rc.left, rc.bottom - 1, nullptr); LineTo(cd->nmcd.hdc, rc.right, rc.bottom - 1);
+                MoveToEx(cd->nmcd.hdc, rc.left + cx - 1, rc.top, nullptr); LineTo(cd->nmcd.hdc, rc.left + cx - 1, rc.bottom);
+                SelectObject(cd->nmcd.hdc, old); DeleteObject(pn);
+            }
+            return CDRF_DODEFAULT;
+        }
         if (nh->idFrom == ID_LIST && nh->code == NM_CUSTOMDRAW) {
             auto cd = (NMLVCUSTOMDRAW*)l;
             if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
