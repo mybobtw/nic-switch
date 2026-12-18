@@ -36,7 +36,7 @@ using std::wstring; using std::vector;
 enum { ID_TAB = 100, ID_LIST, ID_DETAIL, ID_HELP, ID_APPLYSEL, ID_BTN_APPLY, ID_BTN_ENABLE, ID_BTN_DISABLE, ID_BTN_REFRESH,
        ID_P_SEL, ID_P_NAME, ID_P_DHCP, ID_P_IP, ID_P_MASK, ID_P_GW, ID_P_DNS1, ID_P_DNS2, ID_P_SAVE, ID_P_ADD, ID_P_DEL,
        ID_S_LIST, ID_S_ACT, ID_S_EN, ID_S_NIC, ID_S_PROF, ID_S_MODE, ID_S_DAY, ID_S_HH, ID_S_MM, ID_S_ADD, ID_S_UPD, ID_S_DEL,
-       ID_O_AUTO, ID_STATUS, ID_TM_POLL = 900, ID_TM_SCHED, ID_TM_TRAF, ID_TRAY_SHOW = 950, ID_TRAY_EXIT };
+       ID_O_AUTO, ID_STATUS, ID_TM_POLL = 900, ID_TM_SCHED, ID_TM_TRAF, ID_TM_BLINK, ID_TRAY_SHOW = 950, ID_TRAY_EXIT };
 const UINT WM_TRAY = WM_APP + 1;
 
 struct Prof { wstring name, ip, mask, gw, dns1, dns2; bool dhcp = true; };
@@ -305,6 +305,29 @@ static wstring FmtRate(double b) {
     return t;
 }
 static const Traf* TrafOf(const Nic& n) { auto it = g_traf.find(n.guid); return (it != g_traf.end() && it->second.has && n.status == L"已連線") ? &it->second : nullptr; }
+// 系統匣圖示：底部兩格指示燈（左＝下載、右＝上傳），有流量時閃爍
+static bool g_actD = false, g_actU = false, g_ph = false; static HICON g_dynIcon = nullptr; static int g_lastKey = -1;
+static HICON MakeTrayIcon(bool ld, bool lu) {
+    int sz = GetSystemMetrics(SM_CXSMICON); if (sz < 16) sz = 16;
+    BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = sz; bi.bmiHeader.biHeight = -sz; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr; HDC sdc = GetDC(nullptr); HDC dc = CreateCompatibleDC(sdc);
+    HBITMAP bm = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ ob = SelectObject(dc, bm);
+    HICON base = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, sz, sz, 0);
+    DrawIconEx(dc, 0, 0, base, sz, sz, 0, nullptr, DI_NORMAL); GdiFlush();
+    DWORD* px = (DWORD*)bits; for (int i = 0; i < sz * sz; i++) if (px[i] & 0x00FFFFFF) px[i] |= 0xFF000000;   // GDI 不保留 alpha：有顏色的點設為不透明
+    int h = sz / 3;
+    for (int y = sz - h; y < sz; y++) for (int x = 0; x < sz; x++) px[y * sz + x] = 0xFF202020;
+    for (int y = sz - h + 1; y < sz - 1; y++) for (int x = 1; x < sz - 1; x++) {
+        if (x == sz / 2 - 1 || x == sz / 2) continue;
+        bool left = x < sz / 2; px[y * sz + x] = left ? (ld ? 0xFF00DC3C : 0xFF606060) : (lu ? 0xFF3C8CFF : 0xFF606060); }
+    HBITMAP mk = CreateBitmap(sz, sz, 1, 1, nullptr); ICONINFO ii{}; ii.fIcon = TRUE; ii.hbmMask = mk; ii.hbmColor = bm; HICON ic = CreateIconIndirect(&ii);
+    DeleteObject(mk); SelectObject(dc, ob); DeleteObject(bm); DeleteDC(dc); ReleaseDC(nullptr, sdc); if (base) DestroyIcon(base); return ic;
+}
+static void TrayIconUpdate() {
+    bool ld = g_actD && g_ph, lu = g_actU && g_ph; int key = (ld ? 2 : 0) + (lu ? 1 : 0); if (key == g_lastKey) return; g_lastKey = key;
+    HICON n = MakeTrayIcon(ld, lu); if (!n) return; g_nid.hIcon = n; g_nid.uFlags |= NIF_ICON; Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+    if (g_dynIcon) DestroyIcon(g_dynIcon); g_dynIcon = n;
+}
 static void TrafSample() {
     double sd = 0, su = 0;
     for (int i = 0; i < (int)g_nics.size(); i++) {
@@ -319,6 +342,7 @@ static void TrafSample() {
         ListView_SetItemText(g_list, i, 5, (LPWSTR)d.c_str()); ListView_SetItemText(g_list, i, 6, (LPWSTR)u.c_str());
         if (tp) { sd += tp->down; su += tp->up; }
     }
+    g_actD = sd > 100; g_actU = su > 100;   // 超過 100 B/s 視為有流量（排除背景雜訊）
     wstring tip = L"Nic Switch  下載 " + FmtRate(sd) + L"  上傳 " + FmtRate(su);
     if (tip != g_nid.szTip) { wcsncpy_s(g_nid.szTip, tip.c_str(), _TRUNCATE); g_nid.uFlags |= NIF_TIP; Shell_NotifyIconW(NIM_MODIFY, &g_nid); }
 }
@@ -1059,7 +1083,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_nid = { sizeof g_nid }; g_nid.hWnd = h; g_nid.uID = 1; g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         g_nid.uCallbackMessage = WM_TRAY; g_nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)); wcscpy_s(g_nid.szTip, L"Nic Switch");
         Shell_NotifyIconW(NIM_ADD, &g_nid);
-        SetTimer(h, ID_TM_POLL, 3000, nullptr); SetTimer(h, ID_TM_TRAF, 1000, nullptr);
+        SetTimer(h, ID_TM_POLL, 3000, nullptr); SetTimer(h, ID_TM_TRAF, 1000, nullptr); SetTimer(h, ID_TM_BLINK, 300, nullptr);
         return 0; }
     case WM_NOTIFY: {
         NMHDR* nh = (NMHDR*)l;
@@ -1215,6 +1239,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == ID_TM_POLL) RefreshNics(false);
         if (w == ID_TM_TRAF) TrafSample();
+        if (w == ID_TM_BLINK) { g_ph = !g_ph; TrayIconUpdate(); }
 
         return 0;
     case WM_TRAY:

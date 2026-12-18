@@ -18,7 +18,7 @@
 | 狀態 | `ConfigManagerErrorCode = 22` → 已停用；`NetConnectionStatus = 2` → 已連線；其餘 → 未連線 |
 | IP、閘道、DNS、MAC、DHCP、MTU、速度 | `GetAdaptersAddresses`（含 `GAA_FLAG_INCLUDE_ALL_INTERFACES`、`INCLUDE_GATEWAYS`） |
 | 無線判斷／訊號／SSID | WLAN API：`WlanEnumInterfaces`、`WlanQueryInterface(current_connection)`；網卡以 GUID 對應 |
-| 網路流量 | `ConvertInterfaceGuidToLuid` + `GetIfEntry2`（`InOctets`／`OutOctets`）；GUI 每 1 秒取樣（計時器 `ID_TM_TRAF`），CLI `traffic` 取樣 1 秒；長條以 `log10(1+B/s)/8.1` 為比例（約 1 Gbps 滿格） |
+| 網路流量 | `ConvertInterfaceGuidToLuid` + `GetIfEntry2`（`InOctets`／`OutOctets`）；GUI 每 1 秒取樣（計時器 `ID_TM_TRAF`），CLI `traffic` 取樣 1 秒；長條以 `log10(1+B/s)/8.1` 為比例（約 1 Gbps 滿格）；系統匣圖示以 GDI 動態產生（`CreateIconIndirect`），計時器 `ID_TM_BLINK` 300 ms 切換亮滅，總速度 > 100 B/s 視為有流量 |
 | Wi-Fi 掃描 | `WlanScan` 後 `WlanGetAvailableNetworkList`（依 SSID 去重，已連線優先、訊號強者在前） |
 | Wi-Fi 連線 | 已儲存：`WlanConnect`（`wlan_connection_mode_profile`）；新網路：`WlanSetProfile`（all-user）建立設定後再 `WlanConnect`；逾時或失敗時 `WlanDeleteProfile` 移除新建設定；輪詢 `current_connection` 最多 15 秒 |
 | Wi-Fi 中斷 | `WlanDisconnect` |
