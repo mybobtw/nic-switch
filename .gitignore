@@ -1,0 +1,12 @@
+build/
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.idb
+*.log
+*.ini
+.vs/
+x64/
+Debug/
+Release/
