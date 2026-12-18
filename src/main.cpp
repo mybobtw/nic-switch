@@ -34,12 +34,12 @@ using std::wstring; using std::vector;
 
 enum { ID_TAB = 100, ID_LIST, ID_DETAIL, ID_HELP, ID_APPLYSEL, ID_BTN_APPLY, ID_BTN_ENABLE, ID_BTN_DISABLE, ID_BTN_REFRESH,
        ID_P_SEL, ID_P_NAME, ID_P_DHCP, ID_P_IP, ID_P_MASK, ID_P_GW, ID_P_DNS1, ID_P_DNS2, ID_P_SAVE, ID_P_ADD, ID_P_DEL,
-       ID_S_EN, ID_S_NIC, ID_S_PROF, ID_S_MODE, ID_S_DAY, ID_S_HH, ID_S_MM, ID_S_SAVE,
+       ID_S_LIST, ID_S_ACT, ID_S_EN, ID_S_NIC, ID_S_PROF, ID_S_MODE, ID_S_DAY, ID_S_HH, ID_S_MM, ID_S_ADD, ID_S_UPD, ID_S_DEL,
        ID_O_AUTO, ID_STATUS, ID_TM_POLL = 900, ID_TM_SCHED, ID_TRAY_SHOW = 950, ID_TRAY_EXIT };
 const UINT WM_TRAY = WM_APP + 1;
 
 struct Prof { wstring name, ip, mask, gw, dns1, dns2; bool dhcp = true; };
-struct Sched { bool en = false; wstring nic; int prof = 0, mode = 0, day = 1, hh = 8, mm = 0; };
+struct Sched { int id = 0; bool en = true; int action = 0; wstring nic; int prof = 0, mode = 0, day = 1, hh = 8, mm = 0; };   // action: 0 套用方案 1 啟用網卡 2 停用網卡
 struct Nic { wstring name, desc, type, ip, status, detail, signal; int sigLevel = 0, sigPct = -1; };
 struct Wlan { int pct; wstring ssid; };
 struct Info { wstring ip, detail; };
@@ -49,7 +49,8 @@ static vector<Prof> g_prof;
 static const int MAX_PROF = 20;
 static Prof NewProf(int n) { Prof p; p.name = L"方案" + std::to_wstring(n); p.mask = L"255.255.255.0"; return p; }
 static Prof& CurProf(int i) { return g_prof[std::max(0, std::min(i, (int)g_prof.size() - 1))]; }
-static Sched g_s;
+static vector<Sched> g_sch; static int g_nextId = 1;
+static bool AnySched() { for (auto& x : g_sch) if (x.en) return true; return false; }
 static vector<Nic> g_nics;
 static wstring g_sig, g_cfg;
 static HWND g_wnd, g_tab, g_list, g_status;
@@ -58,7 +59,6 @@ static vector<std::pair<HWND, int>> g_ctl;
 static std::map<int, COLORREF> g_btnClr;
 static const COLORREF g_tabClr[5] = { RGB(0,120,215), RGB(16,137,62), RGB(202,80,16), RGB(136,23,152), RGB(0,130,153) };
 static NOTIFYICONDATAW g_nid;
-static int g_lastFire = -1;
 
 // ---------- helpers ----------
 static HWND H(int id) { return GetDlgItem(g_wnd, id); }
@@ -97,19 +97,27 @@ static void LoadCfg() {
             g_prof.push_back(p);
         }
     }
-    X::IXMLDOMNodePtr n = d->selectSingleNode(L"/Config/Schedule");
-    if (n) { g_s.en = AttrI(n, L"enabled", 0) != 0; g_s.nic = Attr(n, L"nic"); g_s.prof = AttrI(n, L"profile", 0); g_s.mode = AttrI(n, L"mode", 0);
-        g_s.day = AttrI(n, L"day", 1); g_s.hh = AttrI(n, L"hour", 8); g_s.mm = AttrI(n, L"minute", 0); }
-    if (g_s.prof < 0 || g_s.prof >= (int)g_prof.size()) g_s.prof = 0;
+    X::IXMLDOMNodePtr root = d->selectSingleNode(L"/Config/Schedules"); g_nextId = AttrI(root, L"nextId", 1);
+    X::IXMLDOMNodeListPtr sl = d->selectNodes(L"/Config/Schedules/Schedule");
+    for (long i = 0; sl && i < sl->length; i++) {
+        X::IXMLDOMNodePtr n = sl->item[i]; Sched x; x.id = AttrI(n, L"id", 0); if (x.id <= 0) continue;
+        x.en = AttrI(n, L"enabled", 1) != 0; x.action = AttrI(n, L"action", 0); x.nic = Attr(n, L"nic"); x.prof = AttrI(n, L"profile", 0);
+        x.mode = AttrI(n, L"mode", 0); x.day = AttrI(n, L"day", 1); x.hh = AttrI(n, L"hour", 8); x.mm = AttrI(n, L"minute", 0);
+        if (x.prof < 0 || x.prof >= (int)g_prof.size()) x.prof = 0;
+        g_sch.push_back(x); if (x.id >= g_nextId) g_nextId = x.id + 1;
+    }
 }
 static void SaveAll() {
     wstring x = L"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<Config>\r\n  <Profiles>\r\n";
     for (int i = 0; i < (int)g_prof.size(); i++) { Prof& p = g_prof[i];
         x += L"    <Profile id=\"" + std::to_wstring(i + 1) + L"\" name=\"" + Esc(p.name) + L"\" dhcp=\"" + (p.dhcp ? L"1" : L"0") + L"\" ip=\"" + Esc(p.ip) +
              L"\" mask=\"" + Esc(p.mask) + L"\" gateway=\"" + Esc(p.gw) + L"\" dns1=\"" + Esc(p.dns1) + L"\" dns2=\"" + Esc(p.dns2) + L"\"/>\r\n"; }
-    x += L"  </Profiles>\r\n  <Schedule enabled=\"" + wstring(g_s.en ? L"1" : L"0") + L"\" nic=\"" + Esc(g_s.nic) + L"\" profile=\"" + std::to_wstring(g_s.prof) +
-         L"\" mode=\"" + std::to_wstring(g_s.mode) + L"\" day=\"" + std::to_wstring(g_s.day) + L"\" hour=\"" + std::to_wstring(g_s.hh) +
-         L"\" minute=\"" + std::to_wstring(g_s.mm) + L"\"/>\r\n</Config>\r\n";
+    x += L"  </Profiles>\r\n  <Schedules nextId=\"" + std::to_wstring(g_nextId) + L"\">\r\n";
+    for (auto& e : g_sch)
+        x += L"    <Schedule id=\"" + std::to_wstring(e.id) + L"\" enabled=\"" + (e.en ? L"1" : L"0") + L"\" action=\"" + std::to_wstring(e.action) +
+             L"\" nic=\"" + Esc(e.nic) + L"\" profile=\"" + std::to_wstring(e.prof) + L"\" mode=\"" + std::to_wstring(e.mode) + L"\" day=\"" + std::to_wstring(e.day) +
+             L"\" hour=\"" + std::to_wstring(e.hh) + L"\" minute=\"" + std::to_wstring(e.mm) + L"\"/>\r\n";
+    x += L"  </Schedules>\r\n</Config>\r\n";
     int n = WideCharToMultiByte(CP_UTF8, 0, x.c_str(), (int)x.size(), nullptr, 0, nullptr, nullptr); std::string u(n, 0);
     WideCharToMultiByte(CP_UTF8, 0, x.c_str(), (int)x.size(), &u[0], n, nullptr, nullptr);
     HANDLE f = CreateFileW(g_cfg.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -245,7 +253,7 @@ static void ShowDetail() {
 }
 static void Repopulate(const wstring& keep) {
     ListView_DeleteAllItems(g_list); int selIdx = -1;
-    HWND cb = H(ID_S_NIC); wstring cur = Txt(ID_S_NIC); if (cur.empty()) cur = g_s.nic;
+    HWND cb = H(ID_S_NIC); wstring cur = Txt(ID_S_NIC);
     SendMessageW(cb, CB_RESETCONTENT, 0, 0);
     for (int i = 0; i < (int)g_nics.size(); i++) {
         Nic& n = g_nics[i];
@@ -292,6 +300,58 @@ static wstring ApplyProfile(const wstring& nic, const Prof& p) {
     return e ? L"套用失敗（netsh 回傳錯誤）" : L"已套用「" + p.name + L"」至 " + nic;
 }
 
+// ---------- Windows 工作排程器 ----------
+static int RunExe(const wstring& exe, const wstring& args) {
+    wstring cmd = L"\"" + exe + L"\" " + args;
+    STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return -1;
+    WaitForSingleObject(pi.hProcess, 60000); DWORD ec = 1; GetExitCodeProcess(pi.hProcess, &ec);
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread); return (int)ec;
+}
+static wstring SysExe(const wchar_t* n) { wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); return wstring(sys) + L"\\" + n; }
+static wstring TaskName(int id) { return L"\\NicSwitch\\Sched_" + std::to_wstring(id); }
+static void TaskDelete(int id) { RunExe(SysExe(L"schtasks.exe"), L"/Delete /TN \"" + TaskName(id) + L"\" /F"); }
+static bool TaskCreate(const Sched& e) {
+    static const wchar_t* dn[] = { L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday" };
+    wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    wchar_t un[256] = L"", dom[256] = L""; DWORD n = 256; GetUserNameW(un, &n); GetEnvironmentVariableW(L"USERDOMAIN", dom, 256);
+    wchar_t tm[32]; wsprintfW(tm, L"2026-01-01T%02d:%02d:00", e.hh, e.mm);
+    wstring sch = e.mode == 0 ? L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>"
+                              : L"<ScheduleByWeek><DaysOfWeek><" + wstring(dn[e.day % 7]) + L"/></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>";
+    wstring x = L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">"
+        L"<Triggers><CalendarTrigger><StartBoundary>" + wstring(tm) + L"</StartBoundary><Enabled>true</Enabled>" + sch + L"</CalendarTrigger></Triggers>"
+        L"<Principals><Principal id=\"Author\"><UserId>" + Esc(wstring(dom) + L"\\" + un) + L"</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>"
+        L"<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
+        L"<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT5M</ExecutionTimeLimit><Enabled>true</Enabled></Settings>"
+        L"<Actions Context=\"Author\"><Exec><Command>" + Esc(exe) + L"</Command><Arguments>--run-schedule " + std::to_wstring(e.id) + L"</Arguments></Exec></Actions></Task>";
+    wchar_t tp[MAX_PATH]; GetTempPathW(MAX_PATH, tp); wstring f = wstring(tp) + L"nicswitch_task_" + std::to_wstring(e.id) + L".xml";
+    HANDLE h = CreateFileW(f.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD w; WORD bom = 0xFEFF; WriteFile(h, &bom, 2, &w, nullptr); WriteFile(h, x.data(), (DWORD)(x.size() * 2), &w, nullptr); CloseHandle(h);
+    int r = RunExe(SysExe(L"schtasks.exe"), L"/Create /TN \"" + TaskName(e.id) + L"\" /XML \"" + f + L"\" /F");
+    DeleteFileW(f.c_str()); return r == 0;
+}
+static bool TaskSync(const Sched& e) { if (!e.en) { TaskDelete(e.id); return true; } return TaskCreate(e); }
+static const wchar_t* ActName(int a) { return a == 1 ? L"啟用網卡" : a == 2 ? L"停用網卡" : L"套用方案"; }
+static void AppendLog(const wstring& m) {
+    wstring f = g_cfg.substr(0, g_cfg.find_last_of(L'\\')) + L"\\nic-switch.log"; SYSTEMTIME t; GetLocalTime(&t);
+    wchar_t ts[40]; wsprintfW(ts, L"%04d-%02d-%02d %02d:%02d:%02d ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    wstring x = wstring(ts) + m + L"\r\n"; int n = WideCharToMultiByte(CP_UTF8, 0, x.c_str(), (int)x.size(), nullptr, 0, nullptr, nullptr); std::string u(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, x.c_str(), (int)x.size(), &u[0], n, nullptr, nullptr);
+    HANDLE h = CreateFileW(f.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, u.data(), (DWORD)u.size(), &w, nullptr); CloseHandle(h); }
+}
+// 由工作排程器以 --run-schedule <id> 啟動（無視窗）
+static int ExecSchedule(int id) {
+    for (auto& e : g_sch) if (e.id == id) {
+        wstring r;
+        if (e.action == 0) r = ApplyProfile(e.nic, CurProf(e.prof));
+        else { bool en = e.action == 1; r = RunCmd(L"interface set interface name=\"" + e.nic + L"\" admin=" + (en ? L"enabled" : L"disabled")) ? L"操作失敗" : (en ? L"已啟用 " : L"已停用 ") + e.nic; }
+        AppendLog(L"[排程 " + std::to_wstring(id) + L"] " + ActName(e.action) + L"：" + r); return 0;
+    }
+    AppendLog(L"[排程 " + std::to_wstring(id) + L"] 找不到排程設定"); return 2;
+}
+
 // ---------- UI ----------
 static void ShowPage(int pg) { for (auto& c : g_ctl) ShowWindow(c.first, c.second == pg ? SW_SHOW : SW_HIDE); }
 static HWND Mk(int pg, const wchar_t* cls, const wchar_t* txt, DWORD st, int x, int y, int w, int h, int id, COLORREF clr = 0) {
@@ -328,6 +388,34 @@ static void AutoSet(bool on) {
 static void ToTray() { ShowWindow(g_wnd, SW_HIDE); }
 static void FromTray() { ShowWindow(g_wnd, SW_RESTORE); ShowWindow(g_wnd, SW_SHOW); SetForegroundWindow(g_wnd); }
 static int SelNic() { return ListView_GetNextItem(g_list, -1, LVNI_SELECTED); }
+static int SelSch() { return ListView_GetNextItem(H(ID_S_LIST), -1, LVNI_SELECTED); }
+static void RefreshSchedList() {
+    HWND l = H(ID_S_LIST); ListView_DeleteAllItems(l);
+    static const wchar_t* dn[] = { L"日", L"一", L"二", L"三", L"四", L"五", L"六" };
+    for (int i = 0; i < (int)g_sch.size(); i++) {
+        Sched& e = g_sch[i]; wchar_t tm[16]; wsprintfW(tm, L"%02d:%02d", e.hh, e.mm);
+        wstring pr = e.action == 0 ? CurProf(e.prof).name : L"-", md = e.mode == 0 ? L"每日" : L"每週 週" + wstring(dn[e.day % 7]);
+        LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = i; it.pszText = (LPWSTR)(e.en ? L"是" : L"否"); ListView_InsertItem(l, &it);
+        ListView_SetItemText(l, i, 1, (LPWSTR)ActName(e.action)); ListView_SetItemText(l, i, 2, (LPWSTR)e.nic.c_str());
+        ListView_SetItemText(l, i, 3, (LPWSTR)pr.c_str()); ListView_SetItemText(l, i, 4, (LPWSTR)md.c_str()); ListView_SetItemText(l, i, 5, tm);
+    }
+}
+static void LoadSchedUi() {
+    int i = SelSch(); if (i < 0 || i >= (int)g_sch.size()) return; Sched& e = g_sch[i];
+    SendMessageW(H(ID_S_ACT), CB_SETCURSEL, e.action, 0); SendMessageW(H(ID_S_PROF), CB_SETCURSEL, e.prof, 0);
+    SendMessageW(H(ID_S_MODE), CB_SETCURSEL, e.mode, 0); SendMessageW(H(ID_S_DAY), CB_SETCURSEL, e.day, 0);
+    SendMessageW(H(ID_S_EN), BM_SETCHECK, e.en, 0); EnableWindow(H(ID_S_DAY), e.mode == 1); EnableWindow(H(ID_S_PROF), e.action == 0);
+    SetWindowTextW(H(ID_S_HH), std::to_wstring(e.hh).c_str()); SetWindowTextW(H(ID_S_MM), std::to_wstring(e.mm).c_str());
+    int c = (int)SendMessageW(H(ID_S_NIC), CB_FINDSTRINGEXACT, -1, (LPARAM)e.nic.c_str()); if (c >= 0) SendMessageW(H(ID_S_NIC), CB_SETCURSEL, c, 0);
+}
+static bool ReadSchedUi(Sched& e) {
+    int hh = _wtoi(Txt(ID_S_HH).c_str()), mm = _wtoi(Txt(ID_S_MM).c_str());
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) { SetStatus(L"時間格式錯誤"); return false; }
+    e.nic = Txt(ID_S_NIC); if (e.nic.empty()) { SetStatus(L"請選擇網卡"); return false; }
+    e.action = std::max(0, (int)SendMessageW(H(ID_S_ACT), CB_GETCURSEL, 0, 0)); e.prof = std::max(0, (int)SendMessageW(H(ID_S_PROF), CB_GETCURSEL, 0, 0));
+    e.mode = std::max(0, (int)SendMessageW(H(ID_S_MODE), CB_GETCURSEL, 0, 0)); e.day = std::max(0, (int)SendMessageW(H(ID_S_DAY), CB_GETCURSEL, 0, 0));
+    e.hh = hh; e.mm = mm; e.en = SendMessageW(H(ID_S_EN), BM_GETCHECK, 0, 0) == BST_CHECKED; return true;
+}
 
 static void CheckEnv() {
     wstring msg;
@@ -378,13 +466,21 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Lbl(1, L"其他 DNS：", 40, 312); Edt(1, 170, 312, 220, ID_P_DNS2);
         Btn(1, L"儲存方案", 170, 360, 120, ID_P_SAVE, RGB(16,137,62));
         // page 2
-        Mk(2, L"BUTTON", L"啟用排程（關閉視窗時縮小至系統匣）", BS_AUTOCHECKBOX | WS_TABSTOP, 40, 60, 400, 26, ID_S_EN);
-        Lbl(2, L"網卡：", 40, 100); Cmb(2, 170, 100, 300, ID_S_NIC);
-        Lbl(2, L"套用方案：", 40, 140); Cmb(2, 170, 140, 220, ID_S_PROF);
-        Lbl(2, L"週期：", 40, 180); Cmb(2, 170, 180, 120, ID_S_MODE);
-        Lbl(2, L"星期：", 40, 220); Cmb(2, 170, 220, 120, ID_S_DAY);
-        Lbl(2, L"時間（時:分）：", 40, 260, 130); Edt(2, 170, 260, 50, ID_S_HH); Lbl(2, L":", 226, 260, 10); Edt(2, 240, 260, 50, ID_S_MM);
-        Btn(2, L"儲存排程", 170, 310, 120, ID_S_SAVE, RGB(202,80,16));
+        { HWND sl = Mk(2, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 170, ID_S_LIST);
+          ListView_SetExtendedListViewStyle(sl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+          const wchar_t* sn[] = { L"啟用", L"動作", L"網卡", L"方案", L"週期", L"時間" }; int sw[] = { 60, 100, 220, 130, 130, 80 };
+          for (int i = 0; i < 6; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)sn[i]; c.cx = sw[i]; ListView_InsertColumn(sl, i, &c); } }
+        Lbl(2, L"動作：", 20, 236, 60); Cmb(2, 80, 236, 130, ID_S_ACT);
+        Lbl(2, L"網卡：", 225, 236, 60); Cmb(2, 285, 236, 230, ID_S_NIC);
+        Lbl(2, L"方案：", 530, 236, 60); Cmb(2, 590, 236, 150, ID_S_PROF);
+        Lbl(2, L"週期：", 20, 276, 60); Cmb(2, 80, 276, 100, ID_S_MODE);
+        Lbl(2, L"星期：", 200, 276, 60); Cmb(2, 260, 276, 100, ID_S_DAY);
+        Lbl(2, L"時間：", 380, 276, 60); Edt(2, 440, 276, 45, ID_S_HH); Lbl(2, L":", 490, 276, 10); Edt(2, 505, 276, 45, ID_S_MM);
+        Mk(2, L"BUTTON", L"啟用此排程", BS_AUTOCHECKBOX | WS_TABSTOP, 580, 278, 160, 26, ID_S_EN);
+        Btn(2, L"新增排程", 20, 322, 110, ID_S_ADD, RGB(16,137,62));
+        Btn(2, L"更新選取", 140, 322, 110, ID_S_UPD, RGB(202,80,16));
+        Btn(2, L"刪除選取", 260, 322, 110, ID_S_DEL, RGB(196,43,28));
+        Mk(2, L"STATIC", L"排程交由 Windows 工作排程器執行（工作名稱 \\NicSwitch\\Sched_編號），程式不需常駐；電腦睡眠或關機而錯過時，會在開機或喚醒後補跑。", SS_LEFT, 20, 370, 720, 50, 0);
         // page 3
         Mk(3, L"BUTTON", L"隨 Windows 開機自動啟動（啟動後隱藏至系統匣）", BS_AUTOCHECKBOX | WS_TABSTOP, 40, 60, 500, 26, ID_O_AUTO);
         Lbl(3, (L"版本：" + wstring(APP_VER)).c_str(), 40, 110, 400);
@@ -407,25 +503,28 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             { L"排序", L"點欄位標題排序，再點一次切換遞增／遞減" },
             { L"自動更新", L"清單每 3 秒更新；插拔網卡會自動反映" },
             { L"網卡清單", L"與 Windows「網路連線」資料夾一致" },
+            { L"排程", L"由 Windows 工作排程器執行（\\NicSwitch\\Sched_編號），程式不需常駐" },
+            { L"排程動作", L"套用方案、啟用網卡、停用網卡；可建立多筆，每日或每週" },
+            { L"錯過排程", L"睡眠或關機而錯過時，開機或喚醒後補跑；結果記於 nic-switch.log" },
             { L"設定檔", L"與 exe 同資料夾的 nic-switch.xml" } };
-          for (int r = 0; r < 13; r++) { LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = r; it.pszText = (LPWSTR)rows[r][0]; ListView_InsertItem(hl, &it);
+          for (int r = 0; r < (int)(sizeof rows / sizeof rows[0]); r++) { LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = r; it.pszText = (LPWSTR)rows[r][0]; ListView_InsertItem(hl, &it);
               ListView_SetItemText(hl, r, 1, (LPWSTR)rows[r][1]); } }
         g_status = Mk(-1, L"STATIC", L"就緒", SS_LEFT | WS_VISIBLE, 10, 536, 740, 24, ID_STATUS);
+        AddItems(ID_S_ACT, { L"套用方案", L"啟用網卡", L"停用網卡" });
         AddItems(ID_S_MODE, { L"每日", L"每週" });
         AddItems(ID_S_DAY, { L"週日", L"週一", L"週二", L"週三", L"週四", L"週五", L"週六" });
         RefreshProfCombos();
         SendMessageW(H(ID_P_SEL), CB_SETCURSEL, 0, 0); LoadProfUi();
-        SendMessageW(H(ID_S_PROF), CB_SETCURSEL, g_s.prof, 0); SendMessageW(H(ID_S_MODE), CB_SETCURSEL, g_s.mode, 0);
-        SendMessageW(H(ID_S_DAY), CB_SETCURSEL, g_s.day, 0); SendMessageW(H(ID_S_EN), BM_SETCHECK, g_s.en, 0);
-        SetWindowTextW(H(ID_S_HH), std::to_wstring(g_s.hh).c_str()); SetWindowTextW(H(ID_S_MM), std::to_wstring(g_s.mm).c_str());
+        SendMessageW(H(ID_S_ACT), CB_SETCURSEL, 0, 0); SendMessageW(H(ID_S_MODE), CB_SETCURSEL, 0, 0); SendMessageW(H(ID_S_DAY), CB_SETCURSEL, 1, 0);
+        SendMessageW(H(ID_S_EN), BM_SETCHECK, BST_CHECKED, 0); SetWindowTextW(H(ID_S_HH), L"8"); SetWindowTextW(H(ID_S_MM), L"0");
         SendMessageW(H(ID_O_AUTO), BM_SETCHECK, AutoGet(), 0);
-        EnableWindow(H(ID_S_DAY), g_s.mode == 1);
+        EnableWindow(H(ID_S_DAY), FALSE);
         EnumChildWindows(h, [](HWND c, LPARAM) -> BOOL { SendMessageW(c, WM_SETFONT, (WPARAM)g_font, TRUE); return TRUE; }, 0);
-        RefreshNics(true); ShowPage(0);
+        RefreshNics(true); RefreshSchedList(); ShowPage(0);
         g_nid = { sizeof g_nid }; g_nid.hWnd = h; g_nid.uID = 1; g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         g_nid.uCallbackMessage = WM_TRAY; g_nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)); wcscpy_s(g_nid.szTip, L"Nic Switch");
         Shell_NotifyIconW(NIM_ADD, &g_nid);
-        SetTimer(h, ID_TM_POLL, 3000, nullptr); SetTimer(h, ID_TM_SCHED, 10000, nullptr);
+        SetTimer(h, ID_TM_POLL, 3000, nullptr);
         return 0; }
     case WM_NOTIFY: {
         NMHDR* nh = (NMHDR*)l;
@@ -482,6 +581,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             for (int i = 0; i < 6; i++) { HDITEMW hi{}; hi.mask = HDI_FORMAT; Header_GetItem(hd, i, &hi); hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
                 if (i == g_sortCol) hi.fmt |= g_sortAsc ? HDF_SORTUP : HDF_SORTDOWN; Header_SetItem(hd, i, &hi); }
         }
+        else if (nh->idFrom == ID_S_LIST && nh->code == LVN_ITEMCHANGED && (((NMLISTVIEW*)l)->uChanged & LVIF_STATE) && (((NMLISTVIEW*)l)->uNewState & LVIS_SELECTED)) LoadSchedUi();
         else if (nh->idFrom == ID_LIST && nh->code == LVN_ITEMCHANGED && (((NMLISTVIEW*)l)->uChanged & LVIF_STATE)) ShowDetail();
         return 0; }
     case WM_DRAWITEM: {
@@ -533,8 +633,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (g_prof.size() <= 1) { SetStatus(L"至少保留一組方案"); break; }
             if (i < 0 || MessageBoxW(h, (L"刪除「" + g_prof[i].name + L"」？").c_str(), L"刪除方案", MB_YESNO | MB_ICONQUESTION) != IDYES) break;
             g_prof.erase(g_prof.begin() + i);
-            if (g_s.prof == i) g_s.prof = 0; else if (g_s.prof > i) g_s.prof--;
-            SaveAll(); RefreshProfCombos(); LoadProfUi(); SetStatus(L"已刪除方案"); break; }
+            for (auto& e : g_sch) { if (e.prof == i) e.prof = 0; else if (e.prof > i) e.prof--; }
+            SaveAll(); RefreshProfCombos(); LoadProfUi(); RefreshSchedList(); SetStatus(L"已刪除方案"); break; }
         case ID_P_SAVE: {
             int i = (int)SendMessageW(H(ID_P_SEL), CB_GETCURSEL, 0, 0); if (i < 0) break; Prof& p = CurProf(i);
             Prof q = p; q.name = Txt(ID_P_NAME); q.dhcp = SendMessageW(H(ID_P_DHCP), BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -544,14 +644,15 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 (!q.dns1.empty() && !ValidIp(q.dns1)) || (!q.dns2.empty() && !ValidIp(q.dns2)))) { SetStatus(L"IP 格式錯誤，未儲存"); break; }
             p = q; SaveAll(); RefreshProfCombos(); SetStatus(L"方案已儲存"); break; }
         case ID_S_MODE: if (ev == CBN_SELCHANGE) EnableWindow(H(ID_S_DAY), SendMessageW(H(ID_S_MODE), CB_GETCURSEL, 0, 0) == 1); break;
-        case ID_S_SAVE: {
-            int hh = _wtoi(Txt(ID_S_HH).c_str()), mm = _wtoi(Txt(ID_S_MM).c_str());
-            if (hh < 0 || hh > 23 || mm < 0 || mm > 59) { SetStatus(L"時間格式錯誤"); break; }
-            g_s.en = SendMessageW(H(ID_S_EN), BM_GETCHECK, 0, 0) == BST_CHECKED; g_s.nic = Txt(ID_S_NIC);
-            g_s.prof = std::max(0, (int)SendMessageW(H(ID_S_PROF), CB_GETCURSEL, 0, 0));
-            g_s.mode = std::max(0, (int)SendMessageW(H(ID_S_MODE), CB_GETCURSEL, 0, 0));
-            g_s.day = std::max(0, (int)SendMessageW(H(ID_S_DAY), CB_GETCURSEL, 0, 0)); g_s.hh = hh; g_s.mm = mm;
-            SaveAll(); SetStatus(g_s.en ? L"排程已啟用" : L"排程已儲存（未啟用）"); break; }
+        case ID_S_ACT: if (ev == CBN_SELCHANGE) EnableWindow(H(ID_S_PROF), SendMessageW(H(ID_S_ACT), CB_GETCURSEL, 0, 0) == 0); break;
+        case ID_S_ADD: { Sched e; if (!ReadSchedUi(e)) break; e.id = g_nextId++; g_sch.push_back(e); SaveAll();
+            bool ok = TaskSync(e); RefreshSchedList(); SetStatus(ok ? L"已新增排程並寫入 Windows 工作排程器" : L"已新增排程，但寫入工作排程器失敗"); break; }
+        case ID_S_UPD: { int i = SelSch(); if (i < 0 || i >= (int)g_sch.size()) { SetStatus(L"請先選取排程"); break; }
+            Sched e = g_sch[i]; if (!ReadSchedUi(e)) break; g_sch[i] = e; SaveAll();
+            bool ok = TaskSync(e); RefreshSchedList(); ListView_SetItemState(H(ID_S_LIST), i, LVIS_SELECTED, LVIS_SELECTED);
+            SetStatus(ok ? L"已更新排程" : L"已更新排程，但寫入工作排程器失敗"); break; }
+        case ID_S_DEL: { int i = SelSch(); if (i < 0 || i >= (int)g_sch.size()) { SetStatus(L"請先選取排程"); break; }
+            TaskDelete(g_sch[i].id); g_sch.erase(g_sch.begin() + i); SaveAll(); RefreshSchedList(); SetStatus(L"已刪除排程"); break; }
         case ID_O_AUTO: if (ev == BN_CLICKED) AutoSet(SendMessageW(H(ID_O_AUTO), BM_GETCHECK, 0, 0) == BST_CHECKED); break;
         case ID_TRAY_SHOW: FromTray(); break;
         case ID_TRAY_EXIT: DestroyWindow(h); break;
@@ -559,13 +660,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0; }
     case WM_TIMER:
         if (w == ID_TM_POLL) RefreshNics(false);
-        else if (w == ID_TM_SCHED && g_s.en) {
-            SYSTEMTIME t; GetLocalTime(&t);
-            bool hit = t.wHour == g_s.hh && t.wMinute == g_s.mm && (g_s.mode == 0 || t.wDayOfWeek == g_s.day);
-            int key = t.wDay * 1440 + t.wHour * 60 + t.wMinute;
-            if (hit && key != g_lastFire) { g_lastFire = key;
-                SetStatus(L"[排程] " + ApplyProfile(g_s.nic, CurProf(g_s.prof))); RefreshNics(true); }
-        }
+
         return 0;
     case WM_TRAY:
         if (l == WM_LBUTTONDBLCLK) FromTray();
@@ -576,7 +671,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_SIZE: if (w == SIZE_MINIMIZED) ToTray(); return 0;
     case WM_CLOSE:
-        if (g_s.en) { ToTray(); return 0; }
+        if (AnySched()) { ToTray(); return 0; }
         break;
     case WM_DESTROY: Shell_NotifyIconW(NIM_DELETE, &g_nid); PostQuitMessage(0); return 0;
     }
@@ -585,10 +680,12 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    CheckEnv();
     INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES }; InitCommonControlsEx(&ic);
     wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); g_cfg = p; g_cfg = g_cfg.substr(0, g_cfg.find_last_of(L'\\')) + L"\\nic-switch.xml";
     LoadCfg();
+    { int ac = 0; wchar_t** av = CommandLineToArgvW(GetCommandLineW(), &ac);
+      for (int i = 0; av && i + 1 < ac; i++) if (!wcscmp(av[i], L"--run-schedule")) return ExecSchedule(_wtoi(av[i + 1])); }
+    CheckEnv();
     g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"NicSwitch";
     wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
