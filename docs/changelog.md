@@ -2,13 +2,14 @@
 
 日期皆為 2026-12-18。版本號為建置時間 `YYYYMMDD_HHMMSS`。
 
-## 20261218_153627（目前版本）
+## 20261218_153627（目前版本，Release `v20261218_153627`）
 - **雙擊無線網卡連接 Wi-Fi**：新增「連接無線網路」視窗（掃描、SSID／訊號／安全性／狀態、連線、中斷連線、重新掃描、密碼輸入與顯示）
 - **CLI**：新增 `wifi-list`、`wifi-connect`、`wifi-disconnect`（`--ssid`、`--password`、`--no-scan`）
 - **修正（重要）**：CLI 帶值的參數（`--nic`、`--profile`、`--ip`、`--time`… 等）解析錯誤，值會被當成參數名稱，導致這些指令回報「缺少 --nic」等；已修正。先前版本的 CLI 帶值指令無法使用
 - 已在有 Wi-Fi 網卡的機器上驗證：Wi-Fi 網卡偵測為「無線」、`wifi-list` 掃描與 JSON 輸出
+- **發佈**：GitHub Release `v20261218_153627`（附件 `nic-switch_x64.exe`）；儲存庫已更名為 `nic-switch_x64`
 
-## 20261218_151157（Release `v20261218_151157`）
+## 20261218_151157（Release `v20261218_151157`，已被取代）
 - **更名**：程式更名為 `nic-switch_x64`
   - 執行檔 `nic-switch_x64.exe`（內嵌 `OriginalFilename` 同步）
   - 設定檔 `nic-switch_x64.xml`、記錄檔 `nic-switch_x64.log`
