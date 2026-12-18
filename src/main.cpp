@@ -459,12 +459,14 @@ static void CheckEnv() {
 }
 
 // ---------- 命令列 (CLI)：所有功能皆可由命令列操作 ----------
+static bool g_cliCon = false;   // CLI 輸出至主控台（非導向）
 static void Out(const wstring& t) {
     static HANDLE o = INVALID_HANDLE_VALUE; static bool con = false, init = false;
     if (!init) {
         init = true; AttachConsole(ATTACH_PARENT_PROCESS); HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m;
         if (h && h != INVALID_HANDLE_VALUE && !GetConsoleMode(h, &m)) { o = h; con = false; }   // 已導向檔案／管線
-        else { o = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr); con = true; }
+        else { o = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr); con = true; g_cliCon = o != INVALID_HANDLE_VALUE;
+               if (g_cliCon) { DWORD w; WriteConsoleW(o, L"\r\n", 2, &w, nullptr); } }   // 殼層提示字元已先印出，換行避免與輸出黏在一起
     }
     if (o == INVALID_HANDLE_VALUE) return; DWORD w;
     if (con) WriteConsoleW(o, t.c_str(), (DWORD)t.size(), &w, nullptr);
@@ -599,6 +601,15 @@ static bool SchedFromArgs(const CliArgs& c, Sched& e, const vector<Nic>& nics) {
     if (Has(c, L"--time")) { if (!ParseTime(Val(c, L"--time"), e.hh, e.mm)) { Out(L"--time 須為 HH:MM（00:00–23:59）\r\n"); return false; } }
     if (Has(c, L"--enabled")) e.en = true; if (Has(c, L"--disabled")) e.en = false;
     return true;
+}
+// GUI 子系統程式不會讓 cmd 等待，殼層提示字元早已印出；輸出結束後補送一個 Enter，讓殼層立即重繪提示字元
+static void CliFinish() {
+    if (!g_cliCon) return;
+    HANDLE in = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (in == INVALID_HANDLE_VALUE) return;
+    INPUT_RECORD r[2] = {}; for (int i = 0; i < 2; i++) { r[i].EventType = KEY_EVENT; r[i].Event.KeyEvent.bKeyDown = i == 0; r[i].Event.KeyEvent.wRepeatCount = 1;
+        r[i].Event.KeyEvent.wVirtualKeyCode = VK_RETURN; r[i].Event.KeyEvent.wVirtualScanCode = 0x1C; r[i].Event.KeyEvent.uChar.UnicodeChar = L'\r'; }
+    DWORD w; WriteConsoleInputW(in, r, 2, &w); CloseHandle(in);
 }
 // 回傳 -1 表示不是命令列指令，應啟動視窗
 static int RunCli(const vector<wstring>& a) {
@@ -966,7 +977,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     LoadCfg();
     { int ac = 0; wchar_t** av = CommandLineToArgvW(GetCommandLineW(), &ac); vector<wstring> args;
       for (int i = 1; av && i < ac; i++) args.push_back(av[i]);
-      int rc = RunCli(args); if (rc >= 0) return rc; }
+      int rc = RunCli(args); if (rc >= 0) { CliFinish(); return rc; } }
     CheckEnv();
     g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"NicSwitch";
