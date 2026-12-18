@@ -1075,7 +1075,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
           const wchar_t* rows[][2] = {
             { L"已連線（綠）", L"網卡已啟用，且已連上網路" },
             { L"未連線（橘）", L"網卡已啟用，但沒連上網路（網路線拔除、未連上 Wi-Fi）" },
-            { L"已停用（紅）", L"網卡在 Windows 被停用，可按「啟用網卡」恢復" },
+            { L"已停用（灰）", L"網卡在 Windows 被停用，可按「啟用網卡」恢復" },
             { L"訊號：優（綠）", L"三角 3 格全亮，訊號品質 70% 以上" },
             { L"訊號：良（橘）", L"三角 2 格亮，訊號品質 40%–69%" },
             { L"訊號：劣（紅）", L"三角 1 格亮，訊號品質低於 40%" },
@@ -1154,7 +1154,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->iSubItem == 2 && cd->nmcd.dwItemSpec < g_nics.size()) {
                 const wstring& st = g_nics[cd->nmcd.dwItemSpec].status;
-                cd->clrText = st == L"已連線" ? RGB(0,140,40) : st == L"未連線" ? RGB(215,110,0) : RGB(200,30,30);
+                cd->clrText = st == L"已連線" ? RGB(0,140,40) : st == L"未連線" ? RGB(215,110,0) : RGB(120,120,120);
                 return CDRF_NEWFONT;
             }
             if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) { cd->clrText = GetSysColor(COLOR_WINDOWTEXT); return CDRF_NEWFONT; }   // 其他欄用一般顏色（clrText 會沿用上一欄，須重設）
