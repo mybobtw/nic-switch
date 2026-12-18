@@ -1,0 +1,80 @@
+# 規格
+
+## 1. 範圍
+管理 PC／筆電的有線與無線網卡：列出、啟用／停用、套用事先設定的 IPv4 方案；可排程；GUI 與 CLI 皆提供全部功能。
+
+## 2. 執行環境
+| 項目 | 內容 |
+|---|---|
+| 作業系統 | Windows（已在 Windows 11 上開發） |
+| 編譯器／架構 | MSVC，x64 |
+| 權限 | GUI 版 `requireAdministrator`；CLI 版 `asInvoker`（變更網卡與排程仍需管理員） |
+| 相依 | `netsh.exe`、`schtasks.exe`、WMI、`iphlpapi.dll`、`wlanapi.dll`、MSXML6（皆為 Windows 內建） |
+
+## 3. 資料來源與系統呼叫
+| 用途 | 做法 |
+|---|---|
+| 網卡清單 | WMI `Win32_NetworkAdapter`（`NetConnectionID IS NOT NULL`），與「網路連線」資料夾一致 |
+| 狀態 | `ConfigManagerErrorCode = 22` → 已停用；`NetConnectionStatus = 2` → 已連線；其餘 → 未連線 |
+| IP、閘道、DNS、MAC、DHCP、MTU、速度 | `GetAdaptersAddresses`（含 `GAA_FLAG_INCLUDE_ALL_INTERFACES`、`INCLUDE_GATEWAYS`） |
+| 無線判斷／訊號／SSID | WLAN API：`WlanEnumInterfaces`、`WlanQueryInterface(current_connection)`；網卡以 GUID 對應 |
+| 啟用／停用 | `netsh interface set interface name="X" admin=enabled\|disabled` |
+| 套用 DHCP | `netsh interface ip set address name="X" source=dhcp`、`... set dnsservers name="X" source=dhcp` |
+| 套用固定 IP | `netsh interface ip set address name="X" static IP MASK [GW]`；`set dnsservers ... static DNS1 primary validate=no`；`add dnsservers ... DNS2 index=2 validate=no` |
+| 排程 | `schtasks /Create /TN \NicSwitch\Sched_N /XML <檔> /F`、`/Delete ... /F`、`/Query /FO CSV /NH`（讀下次執行時間） |
+| 開機啟動 | `HKCU\...\Run\NicSwitch` = `"<exe 路徑>" --tray` |
+| 設定檔 | MSXML6 讀取、程式自行輸出 XML |
+
+## 4. 訊號強度規則
+- 僅無線網卡且已連線。
+- 來源：`wlanSignalQuality`（0–100）。
+- 優 ≥ 70%（綠、3 格）；良 40%–69%（橘、2 格）；劣 < 40%（紅、1 格）。門檻為本專案自訂，可調整。
+- 三角形圖示由程式自行繪製（字型缺少 △ 字元）。
+
+## 5. 方案
+- 欄位：名稱、DHCP 或固定（IP、遮罩、閘道、DNS1、DNS2）。
+- 數量：預設 5 組，1–20 組。
+- 檢查：固定 IP 時 IP 與遮罩必須是有效 IPv4；閘道、DNS 可空，有填則須有效。
+- 排程以方案「編號」參照；刪除方案時，參照到的排程自動調整（指向被刪者改為方案 1）。
+
+## 6. 排程
+- 每筆：啟用、動作（0 套用方案／1 啟用網卡／2 停用網卡）、網卡、方案、週期（0 每日／1 每週）、星期（0 = 週日）、時、分。
+- Windows 工作設定：
+  - 觸發：`CalendarTrigger`，每日 `ScheduleByDay`，每週 `ScheduleByWeek`。
+  - 主體：目前使用者，`InteractiveToken`，`HighestAvailable`（使用者登入時才執行）。
+  - 設定：`StartWhenAvailable`（錯過補跑）、`MultipleInstancesPolicy=IgnoreNew`、不因電池停止、執行上限 `PT5M`。
+  - 動作：`<GUI 版 exe> --run-schedule <編號>`（無視窗，執行完即結束）。
+  - 說明欄：`nic-switch 排程 #N：動作／網卡／方案／週期時間`。
+- 執行結果追加到 `nic-switch.log`。
+- 重複判斷：動作、網卡、（套用方案時的）方案、週期、（每週時的）星期、時間皆相同即視為重複，拒絕新增或修改。
+
+## 7. 設定檔結構
+見 `features.md` 第 5 節。
+
+## 8. 命令列
+- 指令與參數：見 `features.md` 第 4 節；`--help` 為英文。
+- 結束代碼：0 成功、1 執行失敗、2 參數錯誤。
+- 輸出：標準輸出；導向檔案／管線時為 UTF-8（無 BOM）。
+- 兩個執行檔：`nic-switch.exe`（GUI 子系統）、`nic-switch.com`（主控台子系統，同一份原始碼以 `-DNIC_CONSOLE` 編譯）。
+
+## 9. 版本與建置
+- 版本：`YYYYMMDD_HHMMSS`（建置時間）寫入 `VERSIONINFO` 的 `FileVersion`、`ProductVersion`；數字欄位拆為 `YYYY,MMDD,HHMM,SS`。
+- 輸出檔名固定，不含版本號。
+- 建置腳本：`build.bat`（`rc` 編資源 → `cl` 編兩個版本）。
+
+## 10. 與 `AGENTS.md` 規範對照
+| 條 | 要求 | 實作 | 備註 |
+|---|---|---|---|
+| 1 | 說明、註解、回覆用正體中文 | UI、文件為正體中文 | CLI `--help` 依使用者要求為英文 |
+| 2 | 程式碼、指令、識別碼、錯誤訊息保持原樣 | 是 | |
+| 3 | `.md` 放 `\docs`（根目錄僅 `README.md`） | 是 | |
+| 4 | MSVC、x64 | 是 | |
+| 5 | 啟動環境檢查並彈窗附安裝指令 | GUI 版：檢查 `netsh.exe`、`iphlpapi.dll`、管理員權限 | 未檢查 `schtasks.exe`、WMI；CLI 不彈窗 |
+| 6 | 完整 GUI | 是 | |
+| 7 | 標籤、頁籤、按鈕色彩區分 | 頁籤各色、按鈕依功能分色、標籤為藍字 | |
+| 8 | 全域字型 14px | 子視窗字型高度 -14（像素） | 系統訊息方塊沿用系統字型 |
+| 9 | 每日／每週排程 | 是 | 由 Windows 工作排程器執行 |
+| 10 | 排程啟用時關閉視窗縮到系統匣 | 是 | 最小化一律縮到系統匣 |
+| 11 | 開機啟動並隱藏到系統匣 | 是 | |
+| 12 | 檔案版本／產品版本用時間戳記、檔名固定 | 是 | |
+| 13 | 推送 GitHub | 是 | 公開儲存庫 `mybobtw/nic-switch` |
