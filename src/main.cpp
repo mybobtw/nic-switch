@@ -9,6 +9,7 @@
 #include <shellapi.h>
 #include <objbase.h>
 #include <wbemidl.h>
+#include <wlanapi.h>
 #import <msxml6.dll> rename_namespace("X")
 #include <string>
 #include <vector>
@@ -23,6 +24,7 @@
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "wbemuuid.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "wlanapi.lib")
 #pragma comment(lib, "oleaut32.lib")
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #ifndef APP_VER
@@ -38,7 +40,8 @@ const UINT WM_TRAY = WM_APP + 1;
 
 struct Prof { wstring name, ip, mask, gw, dns1, dns2; bool dhcp = true; };
 struct Sched { bool en = false; wstring nic; int prof = 0, mode = 0, day = 1, hh = 8, mm = 0; };
-struct Nic { wstring name, desc, type, ip, status, detail; };
+struct Nic { wstring name, desc, type, ip, status, detail, signal; int sigLevel = 0, sigPct = -1; };
+struct Wlan { int pct; wstring ssid; };
 struct Info { wstring ip, detail; };
 static int g_sortCol = -1; static bool g_sortAsc = true;
 
@@ -142,26 +145,54 @@ static std::map<wstring, Info> IpMap() {
     }
     return m;
 }
+// 無線網卡：GUID -> 連線訊號品質 (0-100，未連線為 -1) 與 SSID
+static std::map<wstring, Wlan> WlanInfo() {
+    std::map<wstring, Wlan> m; HANDLE h; DWORD ver;
+    if (WlanOpenHandle(2, nullptr, &ver, &h) != ERROR_SUCCESS) return m;
+    PWLAN_INTERFACE_INFO_LIST L = nullptr;
+    if (WlanEnumInterfaces(h, nullptr, &L) == ERROR_SUCCESS) {
+        for (DWORD i = 0; i < L->dwNumberOfItems; i++) {
+            WLAN_INTERFACE_INFO& f = L->InterfaceInfo[i]; wchar_t g[64]; StringFromGUID2(f.InterfaceGuid, g, 64);
+            Wlan w{ -1, L"" };
+            if (f.isState == wlan_interface_state_connected) {
+                PWLAN_CONNECTION_ATTRIBUTES a = nullptr; DWORD sz = 0;
+                if (WlanQueryInterface(h, &f.InterfaceGuid, wlan_intf_opcode_current_connection, nullptr, &sz, (PVOID*)&a, nullptr) == ERROR_SUCCESS) {
+                    w.pct = (int)a->wlanAssociationAttributes.wlanSignalQuality;
+                    auto& ss = a->wlanAssociationAttributes.dot11Ssid; 
+                    int n = MultiByteToWideChar(CP_UTF8, 0, (char*)ss.ucSSID, ss.uSSIDLength, nullptr, 0); wstring u(n, 0);
+                    MultiByteToWideChar(CP_UTF8, 0, (char*)ss.ucSSID, ss.uSSIDLength, &u[0], n); w.ssid = u;
+                    WlanFreeMemory(a);
+                }
+            }
+            m[g] = w;
+        }
+        WlanFreeMemory(L);
+    }
+    WlanCloseHandle(h, nullptr); return m;
+}
 // 與「網路連線」資料夾相同：Win32_NetworkAdapter 中 NetConnectionID 不為空者
 static vector<Nic> EnumNics() {
-    vector<Nic> out; auto ips = IpMap();
+    vector<Nic> out; auto ips = IpMap(); auto wl_ = WlanInfo();
     IWbemLocator* loc = nullptr; IWbemServices* svc = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator, (void**)&loc))) return out;
     BSTR ns = SysAllocString(L"ROOT\\CIMV2");
     if (SUCCEEDED(loc->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc))) {
         CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
         BSTR lang = SysAllocString(L"WQL");
-        BSTR q = SysAllocString(L"SELECT NetConnectionID,Name,ConfigManagerErrorCode,NetConnectionStatus,AdapterTypeId FROM Win32_NetworkAdapter WHERE NetConnectionID IS NOT NULL");
+        BSTR q = SysAllocString(L"SELECT NetConnectionID,Name,ConfigManagerErrorCode,NetConnectionStatus,AdapterTypeId,GUID FROM Win32_NetworkAdapter WHERE NetConnectionID IS NOT NULL");
         IEnumWbemClassObject* e = nullptr;
         if (SUCCEEDED(svc->ExecQuery(lang, q, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &e))) {
             IWbemClassObject* o; ULONG n;
             while (e->Next(WBEM_INFINITE, 1, &o, &n) == S_OK && n) {
-                VARIANT a, b, c, d, f; VariantInit(&a); VariantInit(&b); VariantInit(&c); VariantInit(&d); VariantInit(&f);
+                VARIANT a, b, c, d, f, gv; VariantInit(&gv); VariantInit(&a); VariantInit(&b); VariantInit(&c); VariantInit(&d); VariantInit(&f);
                 o->Get(L"NetConnectionID", 0, &a, nullptr, nullptr); o->Get(L"Name", 0, &b, nullptr, nullptr);
                 o->Get(L"ConfigManagerErrorCode", 0, &c, nullptr, nullptr); o->Get(L"NetConnectionStatus", 0, &d, nullptr, nullptr);
-                o->Get(L"AdapterTypeId", 0, &f, nullptr, nullptr);
+                o->Get(L"AdapterTypeId", 0, &f, nullptr, nullptr); o->Get(L"GUID", 0, &gv, nullptr, nullptr);
                 Nic nic; nic.name = a.vt == VT_BSTR ? a.bstrVal : L""; nic.desc = b.vt == VT_BSTR ? b.bstrVal : L"";
                 bool wl = (f.vt == VT_I4 && f.lVal == 9) || nic.desc.find(L"Wireless") != wstring::npos || nic.desc.find(L"Wi-Fi") != wstring::npos || nic.desc.find(L"802.11") != wstring::npos;
+                wstring guid = gv.vt == VT_BSTR ? gv.bstrVal : L""; for (auto& ch : guid) ch = towupper(ch);
+                auto wi = wl_.end(); for (auto q = wl_.begin(); q != wl_.end(); ++q) { wstring k = q->first; for (auto& ch : k) ch = towupper(ch); if (k == guid) { wi = q; break; } }
+                if (wi != wl_.end()) wl = true;
                 nic.type = wl ? L"無線" : L"有線";
                 int st = d.vt == VT_I4 ? d.lVal : -1;
                 if (c.vt == VT_I4 && c.lVal == 22) nic.status = L"已停用";   // CM_PROB_DISABLED
@@ -171,7 +202,14 @@ static vector<Nic> EnumNics() {
                 if (it != ips.end()) { nic.detail = it->second.detail; if (nic.status != L"已停用") nic.ip = it->second.ip; }
                 else nic.detail = L"說明：" + nic.desc + L"\r\n（無網路參數資料）";
                 if (nic.status == L"已停用") nic.detail += L"\r\n（此網卡已停用）";
-                VariantClear(&a); VariantClear(&b); VariantClear(&c); VariantClear(&d); VariantClear(&f); o->Release();
+                if (wi != wl_.end() && nic.status == L"已連線" && wi->second.pct >= 0) {
+                    int pc = wi->second.pct; nic.sigPct = pc;
+                    nic.sigLevel = pc >= 70 ? 1 : pc >= 40 ? 2 : 3;
+                    const wchar_t* tri[] = { L"", L"▲▲▲ 優", L"▲▲△ 良", L"▲△△ 劣" };
+                    nic.signal = wstring(tri[nic.sigLevel]) + L" (" + std::to_wstring(pc) + L"%)";
+                    nic.detail += L"\r\nWi-Fi 網路 (SSID)：" + wi->second.ssid + L"\r\n訊號強度：" + nic.signal;
+                }
+                VariantClear(&gv); VariantClear(&a); VariantClear(&b); VariantClear(&c); VariantClear(&d); VariantClear(&f); o->Release();
                 if (!nic.name.empty()) out.push_back(nic);
             }
             e->Release();
@@ -186,7 +224,8 @@ static void SortNics() {
     std::stable_sort(g_nics.begin(), g_nics.end(), [](const Nic& a, const Nic& b) {
         int c;
         switch (g_sortCol) { case 0: c = _wcsicmp(a.name.c_str(), b.name.c_str()); break; case 1: c = a.type.compare(b.type); break;
-            case 2: c = a.status.compare(b.status); break; case 3: { ULONG x = IpNum(a.ip), y = IpNum(b.ip); c = x < y ? -1 : x > y; break; }
+            case 2: c = a.status.compare(b.status); break; case 3: c = a.sigPct < b.sigPct ? -1 : a.sigPct > b.sigPct; break;
+            case 4: { ULONG x = IpNum(a.ip), y = IpNum(b.ip); c = x < y ? -1 : x > y; break; }
             default: c = _wcsicmp(a.desc.c_str(), b.desc.c_str()); }
         return g_sortAsc ? c < 0 : c > 0; });
 }
@@ -214,8 +253,9 @@ static void Repopulate(const wstring& keep) {
         ListView_InsertItem(g_list, &it);
         ListView_SetItemText(g_list, i, 1, (LPWSTR)n.type.c_str());
         ListView_SetItemText(g_list, i, 2, (LPWSTR)n.status.c_str());
-        ListView_SetItemText(g_list, i, 3, (LPWSTR)n.ip.c_str());
-        ListView_SetItemText(g_list, i, 4, (LPWSTR)n.desc.c_str());
+        ListView_SetItemText(g_list, i, 3, (LPWSTR)n.signal.c_str());
+        ListView_SetItemText(g_list, i, 4, (LPWSTR)n.ip.c_str());
+        ListView_SetItemText(g_list, i, 5, (LPWSTR)n.desc.c_str());
         SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)n.name.c_str());
         if (n.name == keep) selIdx = i;
     }
@@ -226,7 +266,7 @@ static void Repopulate(const wstring& keep) {
 }
 static void RefreshNics(bool force) {
     auto v = EnumNics(); wstring sig;
-    for (auto& n : v) sig += n.name + L"|" + n.status + L"|" + n.detail + L";";
+    for (auto& n : v) sig += n.name + L"|" + n.status + L"|" + n.signal + L"|" + n.detail + L";";
     if (!force && sig == g_sig) return;
     int sel = ListView_GetNextItem(g_list, -1, LVNI_SELECTED);
     wstring keep = (sel >= 0 && sel < (int)g_nics.size()) ? g_nics[sel].name : L"";
@@ -314,8 +354,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // page 0
         g_list = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 200, ID_LIST);
         ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"IPv4", L"說明" }; int cw[] = { 130, 60, 100, 120, 290 };
-        for (int i = 0; i < 5; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_list, i, &c); }
+        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"訊號", L"IPv4", L"說明" }; int cw[] = { 120, 55, 75, 130, 105, 235 };
+        for (int i = 0; i < 6; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_list, i, &c); }
         Lbl(0, L"套用方案：", 20, 262, 90); Cmb(0, 115, 262, 200, ID_APPLYSEL);
         Btn(0, L"套用方案", 325, 260, 150, ID_BTN_APPLY, RGB(0,120,215));
         Btn(0, L"啟用網卡", 485, 260, 110, ID_BTN_ENABLE, RGB(16,137,62));
@@ -387,6 +427,11 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             auto cd = (NMLVCUSTOMDRAW*)l;
             if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
             if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
+            if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->iSubItem == 3 && cd->nmcd.dwItemSpec < g_nics.size()) {
+                int lv = g_nics[cd->nmcd.dwItemSpec].sigLevel;
+                cd->clrText = lv == 1 ? RGB(0,140,40) : lv == 2 ? RGB(215,110,0) : RGB(200,30,30);
+                return CDRF_NEWFONT;
+            }
             if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->iSubItem == 2 && cd->nmcd.dwItemSpec < g_nics.size()) {
                 const wstring& st = g_nics[cd->nmcd.dwItemSpec].status;
                 cd->clrText = st == L"已連線" ? RGB(0,140,40) : st == L"未連線" ? RGB(215,110,0) : RGB(200,30,30);
@@ -400,7 +445,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int sel = SelNic(); wstring keep = (sel >= 0 && sel < (int)g_nics.size()) ? g_nics[sel].name : L"";
             SortNics(); Repopulate(keep);
             HWND hd = ListView_GetHeader(g_list);
-            for (int i = 0; i < 5; i++) { HDITEMW hi{}; hi.mask = HDI_FORMAT; Header_GetItem(hd, i, &hi); hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+            for (int i = 0; i < 6; i++) { HDITEMW hi{}; hi.mask = HDI_FORMAT; Header_GetItem(hd, i, &hi); hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
                 if (i == g_sortCol) hi.fmt |= g_sortAsc ? HDF_SORTUP : HDF_SORTDOWN; Header_SetItem(hd, i, &hi); }
         }
         else if (nh->idFrom == ID_LIST && nh->code == LVN_ITEMCHANGED && (((NMLISTVIEW*)l)->uChanged & LVIF_STATE)) ShowDetail();
