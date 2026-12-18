@@ -158,8 +158,7 @@ static vector<Nic> EnumNics() {
                 int st = d.vt == VT_I4 ? d.lVal : -1;
                 if (c.vt == VT_I4 && c.lVal == 22) nic.status = L"已停用";   // CM_PROB_DISABLED
                 else if (st == 2) nic.status = L"已連線";
-                else if (st == 7) nic.status = L"已啟用，未連線（網路纜線已拔除）";
-                else nic.status = L"已啟用，未連線";
+                else nic.status = L"未連線";
                 auto it = ips.find(nic.name);
                 if (it != ips.end()) { nic.detail = it->second.detail; if (nic.status != L"已停用") nic.ip = it->second.ip; }
                 else nic.detail = L"說明：" + nic.desc + L"\r\n（無網路參數資料）";
@@ -297,7 +296,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // page 0
         g_list = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 200, ID_LIST);
         ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"IPv4", L"說明" }; int cw[] = { 130, 60, 210, 110, 220 };
+        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"IPv4", L"說明" }; int cw[] = { 130, 60, 100, 120, 290 };
         for (int i = 0; i < 5; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_list, i, &c); }
         Lbl(0, L"套用方案：", 20, 262, 90); Cmb(0, 115, 262, 200, ID_APPLYSEL);
         Btn(0, L"套用到選取網卡", 325, 260, 150, ID_BTN_APPLY, RGB(0,120,215));
