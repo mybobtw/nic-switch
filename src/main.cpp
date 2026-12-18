@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <algorithm>
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "comctl32.lib")
@@ -29,7 +30,7 @@
 #endif
 using std::wstring; using std::vector;
 
-enum { ID_TAB = 100, ID_LIST, ID_APPLYSEL, ID_BTN_APPLY, ID_BTN_ENABLE, ID_BTN_DISABLE, ID_BTN_REFRESH,
+enum { ID_TAB = 100, ID_LIST, ID_DETAIL, ID_APPLYSEL, ID_BTN_APPLY, ID_BTN_ENABLE, ID_BTN_DISABLE, ID_BTN_REFRESH,
        ID_P_SEL, ID_P_NAME, ID_P_DHCP, ID_P_IP, ID_P_MASK, ID_P_GW, ID_P_DNS1, ID_P_DNS2, ID_P_SAVE,
        ID_S_EN, ID_S_NIC, ID_S_PROF, ID_S_MODE, ID_S_DAY, ID_S_HH, ID_S_MM, ID_S_SAVE,
        ID_O_AUTO, ID_STATUS, ID_TM_POLL = 900, ID_TM_SCHED, ID_TRAY_SHOW = 950, ID_TRAY_EXIT };
@@ -37,7 +38,9 @@ const UINT WM_TRAY = WM_APP + 1;
 
 struct Prof { wstring name, ip, mask, gw, dns1, dns2; bool dhcp = true; };
 struct Sched { bool en = false; wstring nic; int prof = 0, mode = 0, day = 1, hh = 8, mm = 0; };
-struct Nic { wstring name, desc, type, ip, status; };
+struct Nic { wstring name, desc, type, ip, status, detail; };
+struct Info { wstring ip, detail; };
+static int g_sortCol = -1; static bool g_sortAsc = true;
 
 static Prof g_prof[3];
 static Sched g_s;
@@ -103,14 +106,32 @@ static void SaveAll() {
 }
 
 // ---------- adapters ----------
-static std::map<wstring, wstring> IpMap() {
-    std::map<wstring, wstring> m; ULONG len = 32768; vector<BYTE> buf; ULONG r;
-    ULONG fl = GAA_FLAG_INCLUDE_ALL_INTERFACES | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+static wstring SaStr(SOCKET_ADDRESS& a) { wchar_t b[64] = L""; if (a.lpSockaddr && a.lpSockaddr->sa_family == AF_INET) InetNtopW(AF_INET, &((sockaddr_in*)a.lpSockaddr)->sin_addr, b, 64); return b; }
+static std::map<wstring, Info> IpMap() {
+    std::map<wstring, Info> m; ULONG len = 32768; vector<BYTE> buf; ULONG r;
+    ULONG fl = GAA_FLAG_INCLUDE_ALL_INTERFACES | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_INCLUDE_GATEWAYS;
     do { buf.resize(len); r = GetAdaptersAddresses(AF_INET, fl, nullptr, (PIP_ADAPTER_ADDRESSES)buf.data(), &len); } while (r == ERROR_BUFFER_OVERFLOW);
     if (r != NO_ERROR) return m;
-    for (auto a = (PIP_ADAPTER_ADDRESSES)buf.data(); a; a = a->Next)
-        for (auto u = a->FirstUnicastAddress; u; u = u->Next) { wchar_t ip[64];
-            if (InetNtopW(AF_INET, &((sockaddr_in*)u->Address.lpSockaddr)->sin_addr, ip, 64)) { m[a->FriendlyName] = ip; break; } }
+    for (auto a = (PIP_ADAPTER_ADDRESSES)buf.data(); a; a = a->Next) {
+        Info in; wstring d = L"說明：" + wstring(a->Description) + L"\r\n";
+        wchar_t t[64] = L""; for (DWORD i = 0; i < a->PhysicalAddressLength; i++) wsprintfW(t + i * 3, L"%02X%s", a->PhysicalAddress[i], i + 1 < a->PhysicalAddressLength ? L"-" : L"");
+        d += L"MAC：" + wstring(t) + L"\r\n";
+        bool dh = (a->Flags & IP_ADAPTER_DHCP_ENABLED) != 0;
+        d += wstring(L"DHCP：") + (dh ? L"已啟用" : L"未啟用");
+        if (dh && a->Dhcpv4Server.lpSockaddr) d += L"（伺服器 " + SaStr(a->Dhcpv4Server) + L"）";
+        d += L"\r\n";
+        for (auto u = a->FirstUnicastAddress; u; u = u->Next) {
+            wstring ip = SaStr(u->Address); if (ip.empty()) continue; if (in.ip.empty()) in.ip = ip;
+            ULONG mk = u->OnLinkPrefixLength ? htonl(0xFFFFFFFFu << (32 - u->OnLinkPrefixLength)) : 0; wchar_t ms[32]; InetNtopW(AF_INET, &mk, ms, 32);
+            d += L"IPv4 位址：" + ip + L"　子網路遮罩：" + ms + L"\r\n";
+        }
+        d += L"預設閘道："; for (auto g = a->FirstGatewayAddress; g; g = g->Next) d += SaStr(g->Address) + L" "; d += L"\r\n";
+        d += L"DNS 伺服器："; for (auto s2 = a->FirstDnsServerAddress; s2; s2 = s2->Next) d += SaStr(s2->Address) + L" "; d += L"\r\n";
+        d += L"DNS 尾碼：" + wstring(a->DnsSuffix ? a->DnsSuffix : L"") + L"\r\n";
+        if (a->TransmitLinkSpeed && a->TransmitLinkSpeed != (ULONG64)-1) d += L"連線速度：" + std::to_wstring(a->TransmitLinkSpeed / 1000000) + L" Mbps\r\n";
+        d += L"MTU：" + std::to_wstring(a->Mtu) + L"　介面索引：" + std::to_wstring(a->IfIndex);
+        in.detail = d; m[a->FriendlyName] = in;
+    }
     return m;
 }
 // 與「網路連線」資料夾相同：Win32_NetworkAdapter 中 NetConnectionID 不為空者
@@ -137,7 +158,10 @@ static vector<Nic> EnumNics() {
                 int st = d.vt == VT_I4 ? d.lVal : -1;
                 if (c.vt == VT_BOOL && c.boolVal == VARIANT_FALSE) nic.status = L"已停用";
                 else if (st == 2) nic.status = L"已連線"; else if (st == 7) nic.status = L"網路纜線已拔除"; else nic.status = L"未連線";
-                auto it = ips.find(nic.name); if (it != ips.end() && nic.status != L"已停用") nic.ip = it->second;
+                auto it = ips.find(nic.name);
+                if (it != ips.end()) { nic.detail = it->second.detail; if (nic.status != L"已停用") nic.ip = it->second.ip; }
+                else nic.detail = L"說明：" + nic.desc + L"\r\n（無網路參數資料）";
+                if (nic.status == L"已停用") nic.detail += L"\r\n（此網卡已停用）";
                 VariantClear(&a); VariantClear(&b); VariantClear(&c); VariantClear(&d); VariantClear(&f); o->Release();
                 if (!nic.name.empty()) out.push_back(nic);
             }
@@ -147,13 +171,22 @@ static vector<Nic> EnumNics() {
     }
     SysFreeString(ns); loc->Release(); return out;
 }
-static void RefreshNics(bool force) {
-    auto v = EnumNics(); wstring sig;
-    for (auto& n : v) sig += n.name + L"|" + n.status + L"|" + n.ip + L";";
-    if (!force && sig == g_sig) return;
-    g_sig = sig; g_nics = v;
-    int sel = ListView_GetNextItem(g_list, -1, LVNI_SELECTED);
-    ListView_DeleteAllItems(g_list);
+static ULONG IpNum(const wstring& s) { in_addr a; return InetPtonW(AF_INET, s.c_str(), &a) == 1 ? ntohl(a.s_addr) : 0; }
+static void SortNics() {
+    if (g_sortCol < 0) return;
+    std::stable_sort(g_nics.begin(), g_nics.end(), [](const Nic& a, const Nic& b) {
+        int c;
+        switch (g_sortCol) { case 0: c = _wcsicmp(a.name.c_str(), b.name.c_str()); break; case 1: c = a.type.compare(b.type); break;
+            case 2: c = a.status.compare(b.status); break; case 3: { ULONG x = IpNum(a.ip), y = IpNum(b.ip); c = x < y ? -1 : x > y; break; }
+            default: c = _wcsicmp(a.desc.c_str(), b.desc.c_str()); }
+        return g_sortAsc ? c < 0 : c > 0; });
+}
+static void ShowDetail() {
+    int s = ListView_GetNextItem(g_list, -1, LVNI_SELECTED);
+    SetWindowTextW(H(ID_DETAIL), (s >= 0 && s < (int)g_nics.size()) ? g_nics[s].detail.c_str() : L"（點選上方網卡以查看網路參數）");
+}
+static void Repopulate(const wstring& keep) {
+    ListView_DeleteAllItems(g_list); int selIdx = -1;
     HWND cb = H(ID_S_NIC); wstring cur = Txt(ID_S_NIC); if (cur.empty()) cur = g_s.nic;
     SendMessageW(cb, CB_RESETCONTENT, 0, 0);
     for (int i = 0; i < (int)g_nics.size(); i++) {
@@ -165,10 +198,20 @@ static void RefreshNics(bool force) {
         ListView_SetItemText(g_list, i, 3, (LPWSTR)n.ip.c_str());
         ListView_SetItemText(g_list, i, 4, (LPWSTR)n.desc.c_str());
         SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)n.name.c_str());
+        if (n.name == keep) selIdx = i;
     }
     int idx = (int)SendMessageW(cb, CB_FINDSTRINGEXACT, -1, (LPARAM)cur.c_str());
     SendMessageW(cb, CB_SETCURSEL, idx >= 0 ? idx : (g_nics.empty() ? -1 : 0), 0);
-    if (sel >= 0 && sel < (int)g_nics.size()) ListView_SetItemState(g_list, sel, LVIS_SELECTED, LVIS_SELECTED);
+    if (selIdx >= 0) ListView_SetItemState(g_list, selIdx, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    ShowDetail();
+}
+static void RefreshNics(bool force) {
+    auto v = EnumNics(); wstring sig;
+    for (auto& n : v) sig += n.name + L"|" + n.status + L"|" + n.detail + L";";
+    if (!force && sig == g_sig) return;
+    int sel = ListView_GetNextItem(g_list, -1, LVNI_SELECTED);
+    wstring keep = (sel >= 0 && sel < (int)g_nics.size()) ? g_nics[sel].name : L"";
+    g_sig = sig; g_nics = v; SortNics(); Repopulate(keep);
 }
 static wstring ApplyProfile(const wstring& nic, const Prof& p) {
     if (nic.find(L'"') != wstring::npos) return L"網卡名稱含不支援字元";
@@ -246,19 +289,21 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CREATE: {
         g_wnd = h;
-        g_tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TCS_OWNERDRAWFIXED, 10, 10, 740, 440, h, (HMENU)ID_TAB, nullptr, nullptr);
+        g_tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TCS_OWNERDRAWFIXED, 10, 10, 740, 520, h, (HMENU)ID_TAB, nullptr, nullptr);
         const wchar_t* tn[] = { L"網卡管理", L"網路方案", L"排程", L"選項" };
         for (int i = 0; i < 4; i++) { TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = (LPWSTR)tn[i]; TabCtrl_InsertItem(g_tab, i, &ti); }
         // page 0
-        g_list = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 260, ID_LIST);
+        g_list = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 200, ID_LIST);
         ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
         const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"IPv4", L"說明" }; int cw[] = { 130, 60, 120, 120, 280 };
         for (int i = 0; i < 5; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_list, i, &c); }
-        Lbl(0, L"套用方案：", 20, 326, 90); Cmb(0, 115, 326, 200, ID_APPLYSEL);
-        Btn(0, L"套用到選取網卡", 325, 324, 150, ID_BTN_APPLY, RGB(0,120,215));
-        Btn(0, L"啟用網卡", 485, 324, 110, ID_BTN_ENABLE, RGB(16,137,62));
-        Btn(0, L"停用網卡", 605, 324, 110, ID_BTN_DISABLE, RGB(196,43,28));
-        Btn(0, L"重新整理", 20, 370, 110, ID_BTN_REFRESH, RGB(96,96,96));
+        Lbl(0, L"套用方案：", 20, 262, 90); Cmb(0, 115, 262, 200, ID_APPLYSEL);
+        Btn(0, L"套用到選取網卡", 325, 260, 150, ID_BTN_APPLY, RGB(0,120,215));
+        Btn(0, L"啟用網卡", 485, 260, 110, ID_BTN_ENABLE, RGB(16,137,62));
+        Btn(0, L"停用網卡", 605, 260, 110, ID_BTN_DISABLE, RGB(196,43,28));
+        Btn(0, L"重新整理", 20, 300, 110, ID_BTN_REFRESH, RGB(96,96,96));
+        Lbl(0, L"網卡參數：", 150, 302, 100);
+        Mk(0, L"EDIT", L"", WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 20, 342, 720, 178, ID_DETAIL);
         // page 1
         Lbl(1, L"選擇方案：", 40, 60); Cmb(1, 170, 60, 220, ID_P_SEL);
         Lbl(1, L"方案名稱：", 40, 96); Edt(1, 170, 96, 220, ID_P_NAME);
@@ -282,7 +327,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Lbl(3, (L"版本：" + wstring(APP_VER)).c_str(), 40, 110, 400);
         { HWND lg = Mk(3, L"STATIC", L"", SS_ICON, 40, 150, 128, 128, 0);
           SendMessageW(lg, STM_SETICON, (WPARAM)(HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 128, 128, 0), 0); }
-        g_status = Mk(-1, L"STATIC", L"就緒", SS_LEFT | WS_VISIBLE, 10, 460, 740, 24, ID_STATUS);
+        g_status = Mk(-1, L"STATIC", L"就緒", SS_LEFT | WS_VISIBLE, 10, 536, 740, 24, ID_STATUS);
         AddItems(ID_S_MODE, { L"每日", L"每週" });
         AddItems(ID_S_DAY, { L"週日", L"週一", L"週二", L"週三", L"週四", L"週五", L"週六" });
         RefreshProfCombos();
@@ -302,6 +347,15 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_NOTIFY: {
         NMHDR* nh = (NMHDR*)l;
         if (nh->idFrom == ID_TAB && nh->code == TCN_SELCHANGE) ShowPage(TabCtrl_GetCurSel(g_tab));
+        else if (nh->idFrom == ID_LIST && nh->code == LVN_COLUMNCLICK) {
+            int c = ((NMLISTVIEW*)l)->iSubItem; if (c == g_sortCol) g_sortAsc = !g_sortAsc; else { g_sortCol = c; g_sortAsc = true; }
+            int sel = SelNic(); wstring keep = (sel >= 0 && sel < (int)g_nics.size()) ? g_nics[sel].name : L"";
+            SortNics(); Repopulate(keep);
+            HWND hd = ListView_GetHeader(g_list);
+            for (int i = 0; i < 5; i++) { HDITEMW hi{}; hi.mask = HDI_FORMAT; Header_GetItem(hd, i, &hi); hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+                if (i == g_sortCol) hi.fmt |= g_sortAsc ? HDF_SORTUP : HDF_SORTDOWN; Header_SetItem(hd, i, &hi); }
+        }
+        else if (nh->idFrom == ID_LIST && nh->code == LVN_ITEMCHANGED && (((NMLISTVIEW*)l)->uChanged & LVIF_STATE)) ShowDetail();
         return 0; }
     case WM_DRAWITEM: {
         auto d = (DRAWITEMSTRUCT*)l;
@@ -400,7 +454,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"NicSwitch";
     wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
     RegisterClassW(&wc);
-    RECT r{ 0, 0, 760, 495 }; AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
+    RECT r{ 0, 0, 760, 570 }; AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
     HWND w = CreateWindowW(L"NicSwitch", (L"網卡切換工具 " + wstring(APP_VER)).c_str(), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, hi, nullptr);
     if (!w) return 1;
