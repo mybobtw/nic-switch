@@ -141,7 +141,7 @@ static std::map<wstring, Info> IpMap() {
         if (dh && a->Dhcpv4Server.lpSockaddr) d += L"（伺服器 " + SaStr(a->Dhcpv4Server) + L"）";
         d += L"\r\n";
         for (auto u = a->FirstUnicastAddress; u; u = u->Next) {
-            wstring ip = SaStr(u->Address); if (ip.empty()) continue; if (in.ip.empty()) in.ip = ip;
+            wstring ip = SaStr(u->Address); if (ip.empty()) continue; in.ip += (in.ip.empty() ? L"" : L", ") + ip;   // 多組 IPv4 全部顯示
             ULONG mk = u->OnLinkPrefixLength ? htonl(0xFFFFFFFFu << (32 - u->OnLinkPrefixLength)) : 0; wchar_t ms[32]; InetNtopW(AF_INET, &mk, ms, 32);
             d += L"IPv4 位址：" + ip + L"\r\n子網路遮罩：" + ms + L"\r\n";
         }
@@ -346,7 +346,7 @@ static void TrafSample() {
     wstring tip = L"Nic Switch  下載 " + FmtRate(sd) + L"  上傳 " + FmtRate(su);
     if (tip != g_nid.szTip) { wcsncpy_s(g_nid.szTip, tip.c_str(), _TRUNCATE); g_nid.uFlags |= NIF_TIP; Shell_NotifyIconW(NIM_MODIFY, &g_nid); }
 }
-static ULONG IpNum(const wstring& s) { in_addr a; return InetPtonW(AF_INET, s.c_str(), &a) == 1 ? ntohl(a.s_addr) : 0; }
+static ULONG IpNum(const wstring& s0) { wstring s = s0.substr(0, s0.find(L',')); in_addr a; return InetPtonW(AF_INET, s.c_str(), &a) == 1 ? ntohl(a.s_addr) : 0; }
 static void SortNics() {
     if (g_sortCol < 0) return;
     std::stable_sort(g_nics.begin(), g_nics.end(), [](const Nic& a, const Nic& b) {
@@ -357,6 +357,19 @@ static void SortNics() {
             case 5: case 6: { const Traf* x = TrafOf(a); const Traf* y = TrafOf(b); double u = x ? (g_sortCol == 5 ? x->down : x->up) : -1, v = y ? (g_sortCol == 5 ? y->down : y->up) : -1; c = u < v ? -1 : u > v; break; }
             default: c = _wcsicmp(a.desc.c_str(), b.desc.c_str()); }
         return g_sortAsc ? c < 0 : c > 0; });
+}
+// 畫訊號三角形與文字（依 DPI 縮放）
+static void DrawSig(HDC dc, RECT rc, int lv, const wstring& txt) {
+    double k = GetDeviceCaps(dc, LOGPIXELSX) / 96.0; int w = (int)(12 * k), sp = (int)(15 * k);
+    COLORREF clr = lv == 1 ? RGB(0,140,40) : lv == 2 ? RGB(215,110,0) : RGB(200,30,30);
+    int on = 4 - lv, x = rc.left + (int)(6 * k), yb = rc.top + (rc.bottom - rc.top + w) / 2;
+    for (int i = 0; i < 3; i++) {
+        HBRUSH b = CreateSolidBrush(i < on ? clr : RGB(200,200,200)); HGDIOBJ ob = SelectObject(dc, b); HGDIOBJ op = SelectObject(dc, GetStockObject(NULL_PEN));
+        POINT pt[3] = { { x, yb }, { x + w, yb }, { x + w / 2, yb - w } }; Polygon(dc, pt, 3);
+        SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b); x += sp;
+    }
+    RECT tr = rc; tr.left = x + (int)(4 * k); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, clr);
+    DrawTextW(dc, txt.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 }
 static void ShowDetail() {
     int s = ListView_GetNextItem(g_list, -1, LVNI_SELECTED);
@@ -1001,8 +1014,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // page 0
         g_list = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 200, ID_LIST);
         ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"訊號", L"IPv4", L"下載", L"上傳", L"說明" }; int cw[] = { 110, 50, 70, 125, 100, 95, 95, 170 };
-        for (int i = 0; i < 8; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_list, i, &c); }
+        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"訊號", L"IPv4", L"下載", L"上傳", L"說明" }; int cw[] = { 110, 50, 70, 150, 125, 95, 95, 170 }; HDC sdc = GetDC(nullptr); double dk = GetDeviceCaps(sdc, LOGPIXELSX) / 96.0; ReleaseDC(nullptr, sdc);   // 欄寬依 DPI 縮放，避免文字被截斷
+        for (int i = 0; i < 8; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = (int)(cw[i] * dk); ListView_InsertColumn(g_list, i, &c); }
         Lbl(0, L"套用方案：", 20, 262, 90); Cmb(0, 115, 262, 200, ID_APPLYSEL);
         Btn(0, L"套用方案", 325, 260, 150, ID_BTN_APPLY, RGB(0,120,215));
         Btn(0, L"啟用網卡", 485, 260, 110, ID_BTN_ENABLE, RGB(16,137,62));
@@ -1093,6 +1106,11 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYPOSTPAINT;
             if (cd->nmcd.dwDrawStage == CDDS_ITEMPOSTPAINT) {
                 RECT rc; ListView_GetItemRect(nh->hwndFrom, (int)cd->nmcd.dwItemSpec, &rc, LVIR_BOUNDS);
+                { wchar_t kt[64] = L"", vt[128] = L""; int row = (int)cd->nmcd.dwItemSpec, ns = ListView_GetNextItem(g_list, -1, LVNI_SELECTED);
+                  ListView_GetItemText(nh->hwndFrom, row, 0, kt, 64); ListView_GetItemText(nh->hwndFrom, row, 1, vt, 128);
+                  if (wcscmp(kt, L"訊號強度") == 0 && ns >= 0 && ns < (int)g_nics.size() && g_nics[ns].sigLevel > 0) {   // 無線訊號：三角形＋文字畫在內容欄
+                      RECT vr = rc; vr.left += ListView_GetColumnWidth(nh->hwndFrom, 0); vr.bottom -= 1; FillRect(cd->nmcd.hdc, &vr, GetSysColorBrush(COLOR_WINDOW));
+                      DrawSig(cd->nmcd.hdc, vr, g_nics[ns].sigLevel, vt); } }
                 HPEN pn = CreatePen(PS_SOLID, 1, RGB(120,120,120)); HGDIOBJ old = SelectObject(cd->nmcd.hdc, pn);
                 int cx = ListView_GetColumnWidth(nh->hwndFrom, 0);
                 MoveToEx(cd->nmcd.hdc, rc.left, rc.bottom - 1, nullptr); LineTo(cd->nmcd.hdc, rc.right, rc.bottom - 1);
@@ -1111,17 +1129,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 rc.right -= 1; rc.bottom -= 1;
                 bool sel = (ListView_GetItemState(g_list, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED) & LVIS_SELECTED) != 0;
                 HBRUSH bg = CreateSolidBrush(sel ? RGB(229,229,229) : RGB(255,255,255)); FillRect(dc, &rc, bg); DeleteObject(bg);
-                if (n.sigLevel > 0) {
-                    COLORREF clr = n.sigLevel == 1 ? RGB(0,140,40) : n.sigLevel == 2 ? RGB(215,110,0) : RGB(200,30,30);
-                    int on = 4 - n.sigLevel, x = rc.left + 6, yb = rc.top + (rc.bottom - rc.top + 12) / 2;
-                    for (int k = 0; k < 3; k++) {
-                        HBRUSH b = CreateSolidBrush(k < on ? clr : RGB(200,200,200)); HGDIOBJ ob = SelectObject(dc, b); HGDIOBJ op = SelectObject(dc, GetStockObject(NULL_PEN));
-                        POINT pt[3] = { { x, yb }, { x + 12, yb }, { x + 6, yb - 12 } }; Polygon(dc, pt, 3);
-                        SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b); x += 15;
-                    }
-                    RECT tr = rc; tr.left = x + 4; SetBkMode(dc, TRANSPARENT); SetTextColor(dc, clr);
-                    DrawTextW(dc, n.signal.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-                }
+                if (n.sigLevel > 0) DrawSig(dc, rc, n.sigLevel, n.signal);
                 return CDRF_SKIPDEFAULT;
             }
             if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && (cd->iSubItem == 5 || cd->iSubItem == 6) && cd->nmcd.dwItemSpec < g_nics.size()) {
