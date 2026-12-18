@@ -286,7 +286,7 @@ static void AutoSet(bool on) {
     else RegDeleteKeyValueW(HKEY_CURRENT_USER, RUNKEY, L"NicSwitch");
 }
 static void ToTray() { ShowWindow(g_wnd, SW_HIDE); }
-static void FromTray() { ShowWindow(g_wnd, SW_SHOW); ShowWindow(g_wnd, SW_RESTORE); SetForegroundWindow(g_wnd); }
+static void FromTray() { ShowWindow(g_wnd, SW_RESTORE); ShowWindow(g_wnd, SW_SHOW); SetForegroundWindow(g_wnd); }
 static int SelNic() { return ListView_GetNextItem(g_list, -1, LVNI_SELECTED); }
 
 static void CheckEnv() {
@@ -495,6 +495,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             POINT p; GetCursorPos(&p); SetForegroundWindow(h); TrackPopupMenu(mn, TPM_RIGHTBUTTON, p.x, p.y, 0, h, nullptr); DestroyMenu(mn);
         }
         return 0;
+    case WM_SIZE: if (w == SIZE_MINIMIZED) ToTray(); return 0;
     case WM_CLOSE:
         if (g_s.en) { ToTray(); return 0; }
         break;
