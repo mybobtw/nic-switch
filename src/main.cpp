@@ -32,7 +32,7 @@
 #endif
 using std::wstring; using std::vector;
 
-enum { ID_TAB = 100, ID_LIST, ID_DETAIL, ID_APPLYSEL, ID_BTN_APPLY, ID_BTN_ENABLE, ID_BTN_DISABLE, ID_BTN_REFRESH,
+enum { ID_TAB = 100, ID_LIST, ID_DETAIL, ID_HELP, ID_APPLYSEL, ID_BTN_APPLY, ID_BTN_ENABLE, ID_BTN_DISABLE, ID_BTN_REFRESH,
        ID_P_SEL, ID_P_NAME, ID_P_DHCP, ID_P_IP, ID_P_MASK, ID_P_GW, ID_P_DNS1, ID_P_DNS2, ID_P_SAVE, ID_P_ADD, ID_P_DEL,
        ID_S_EN, ID_S_NIC, ID_S_PROF, ID_S_MODE, ID_S_DAY, ID_S_HH, ID_S_MM, ID_S_SAVE,
        ID_O_AUTO, ID_STATUS, ID_TM_POLL = 900, ID_TM_SCHED, ID_TRAY_SHOW = 950, ID_TRAY_EXIT };
@@ -205,8 +205,8 @@ static vector<Nic> EnumNics() {
                 if (wi != wl_.end() && nic.status == L"已連線" && wi->second.pct >= 0) {
                     int pc = wi->second.pct; nic.sigPct = pc;
                     nic.sigLevel = pc >= 70 ? 1 : pc >= 40 ? 2 : 3;
-                    const wchar_t* tri[] = { L"", L"▲▲▲ 優", L"▲▲△ 良", L"▲△△ 劣" };
-                    nic.signal = wstring(tri[nic.sigLevel]) + L" (" + std::to_wstring(pc) + L"%)";
+                    const wchar_t* lvl[] = { L"", L"優", L"良", L"劣" };
+                    nic.signal = wstring(lvl[nic.sigLevel]) + L" (" + std::to_wstring(pc) + L"%)";
                     nic.detail += L"\r\nWi-Fi 網路 (SSID)：" + wi->second.ssid + L"\r\n訊號強度：" + nic.signal;
                 }
                 VariantClear(&gv); VariantClear(&a); VariantClear(&b); VariantClear(&c); VariantClear(&d); VariantClear(&f); o->Release();
@@ -390,24 +390,26 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Lbl(3, (L"版本：" + wstring(APP_VER)).c_str(), 40, 110, 400);
         { HWND lg = Mk(3, L"STATIC", L"", SS_ICON, 40, 150, 128, 128, 0);
           SendMessageW(lg, STM_SETICON, (WPARAM)(HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 128, 128, 0), 0); }
-        Mk(4, L"EDIT", L"狀態欄（顏色）\r\n"
-            L"  已連線（綠）：網卡已啟用且已連上網路。\r\n"
-            L"  未連線（橘）：網卡已啟用，但沒有連上網路（網路線拔除、未連上 Wi-Fi 等）。\r\n"
-            L"  已停用（紅）：網卡在 Windows 被停用，可按「啟用網卡」恢復。\r\n\r\n"
-            L"無線網卡與訊號欄\r\n"
-            L"  只有「無線」網卡且「已連線」時，才會顯示訊號；其他情況此欄為空白。\r\n"
-            L"  訊號以三角符號與文字表示，括號內為 Windows 回報的訊號品質百分比（0–100）：\r\n"
-            L"    ▲▲▲ 優（綠）：70% 以上\r\n"
-            L"    ▲▲△ 良（橘）：40%–69%\r\n"
-            L"    ▲△△ 劣（紅）：低於 40%\r\n"
-            L"  選取無線網卡後，下方「網卡參數」會另外顯示 Wi-Fi 網路 (SSID) 與訊號強度。\r\n"
-            L"  點「訊號」欄標題可依強度排序。\r\n"
-            L"  訊號每 3 秒隨清單自動更新。\r\n\r\n"
-            L"網卡清單\r\n"
-            L"  與 Windows「網路連線」資料夾一致；插拔網卡會自動更新。\r\n"
-            L"  點欄位標題可排序，再點一次切換遞增／遞減。\r\n\r\n"
-            L"設定檔：與 exe 同資料夾的 nic-switch.xml。",
-            WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 20, 50, 720, 460, 0);
+        { HWND hl = Mk(4, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 50, 720, 460, ID_HELP);
+          ListView_SetExtendedListViewStyle(hl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+          LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 150; ListView_InsertColumn(hl, 0, &c);
+          c.pszText = (LPWSTR)L"說明"; c.cx = 550; ListView_InsertColumn(hl, 1, &c);
+          const wchar_t* rows[][2] = {
+            { L"已連線（綠）", L"網卡已啟用，且已連上網路" },
+            { L"未連線（橘）", L"網卡已啟用，但沒連上網路（網路線拔除、未連上 Wi-Fi）" },
+            { L"已停用（紅）", L"網卡在 Windows 被停用，可按「啟用網卡」恢復" },
+            { L"訊號：優（綠）", L"三角 3 格全亮，訊號品質 70% 以上" },
+            { L"訊號：良（橘）", L"三角 2 格亮，訊號品質 40%–69%" },
+            { L"訊號：劣（紅）", L"三角 1 格亮，訊號品質低於 40%" },
+            { L"訊號顯示條件", L"僅無線網卡且已連線；其他情況留白" },
+            { L"訊號百分比", L"Windows 回報的訊號品質（0–100）" },
+            { L"無線網卡參數", L"選取無線網卡，網卡參數會顯示 SSID 與訊號強度" },
+            { L"排序", L"點欄位標題排序，再點一次切換遞增／遞減" },
+            { L"自動更新", L"清單每 3 秒更新；插拔網卡會自動反映" },
+            { L"網卡清單", L"與 Windows「網路連線」資料夾一致" },
+            { L"設定檔", L"與 exe 同資料夾的 nic-switch.xml" } };
+          for (int r = 0; r < 13; r++) { LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = r; it.pszText = (LPWSTR)rows[r][0]; ListView_InsertItem(hl, &it);
+              ListView_SetItemText(hl, r, 1, (LPWSTR)rows[r][1]); } }
         g_status = Mk(-1, L"STATIC", L"就緒", SS_LEFT | WS_VISIBLE, 10, 536, 740, 24, ID_STATUS);
         AddItems(ID_S_MODE, { L"每日", L"每週" });
         AddItems(ID_S_DAY, { L"週日", L"週一", L"週二", L"週三", L"週四", L"週五", L"週六" });
@@ -446,9 +448,23 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
             if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
             if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->iSubItem == 3 && cd->nmcd.dwItemSpec < g_nics.size()) {
-                int lv = g_nics[cd->nmcd.dwItemSpec].sigLevel;
-                cd->clrText = lv == 1 ? RGB(0,140,40) : lv == 2 ? RGB(215,110,0) : RGB(200,30,30);
-                return CDRF_NEWFONT;
+                const Nic& n = g_nics[cd->nmcd.dwItemSpec]; HDC dc = cd->nmcd.hdc;
+                RECT rc; ListView_GetSubItemRect(g_list, (int)cd->nmcd.dwItemSpec, 3, LVIR_BOUNDS, &rc);
+                rc.right -= 1; rc.bottom -= 1;
+                bool sel = (ListView_GetItemState(g_list, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+                HBRUSH bg = CreateSolidBrush(sel ? RGB(229,229,229) : RGB(255,255,255)); FillRect(dc, &rc, bg); DeleteObject(bg);
+                if (n.sigLevel > 0) {
+                    COLORREF clr = n.sigLevel == 1 ? RGB(0,140,40) : n.sigLevel == 2 ? RGB(215,110,0) : RGB(200,30,30);
+                    int on = 4 - n.sigLevel, x = rc.left + 6, yb = rc.top + (rc.bottom - rc.top + 12) / 2;
+                    for (int k = 0; k < 3; k++) {
+                        HBRUSH b = CreateSolidBrush(k < on ? clr : RGB(200,200,200)); HGDIOBJ ob = SelectObject(dc, b); HGDIOBJ op = SelectObject(dc, GetStockObject(NULL_PEN));
+                        POINT pt[3] = { { x, yb }, { x + 12, yb }, { x + 6, yb - 12 } }; Polygon(dc, pt, 3);
+                        SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b); x += 15;
+                    }
+                    RECT tr = rc; tr.left = x + 4; SetBkMode(dc, TRANSPARENT); SetTextColor(dc, clr);
+                    DrawTextW(dc, n.signal.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
+                return CDRF_SKIPDEFAULT;
             }
             if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->iSubItem == 2 && cd->nmcd.dwItemSpec < g_nics.size()) {
                 const wstring& st = g_nics[cd->nmcd.dwItemSpec].status;
