@@ -335,7 +335,7 @@ static bool TaskCreate(const Sched& e) {
     wchar_t tm[32]; wsprintfW(tm, L"2026-01-01T%02d:%02d:00", e.hh, e.mm);
     wstring sch = e.mode == 0 ? L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>"
                               : L"<ScheduleByWeek><DaysOfWeek><" + wstring(dn[e.day % 7]) + L"/></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>";
-    wstring desc = L"nic-switch 排程 #" + std::to_wstring(e.id) + L"：" + ActName(e.action) + L"／" + e.nic + (e.action == 0 ? L"／" + CurProf(e.prof).name : L"") +
+    wstring desc = L"nic-switch_x64 排程 #" + std::to_wstring(e.id) + L"：" + ActName(e.action) + L"／" + e.nic + (e.action == 0 ? L"／" + CurProf(e.prof).name : L"") +
         L"／" + (e.mode == 0 ? L"每日" : L"每週") + wstring(tm + 11);
     wstring x = L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">"
         L"<RegistrationInfo><Description>" + Esc(desc) + L"</Description></RegistrationInfo>"
@@ -354,7 +354,7 @@ static bool TaskCreate(const Sched& e) {
 static bool TaskSync(const Sched& e) { if (!e.en) { TaskDelete(e.id); return true; } return TaskCreate(e); }
 static const wchar_t* ActName(int a) { return a == 1 ? L"啟用網卡" : a == 2 ? L"停用網卡" : L"套用方案"; }
 static void AppendLog(const wstring& m) {
-    wstring f = g_cfg.substr(0, g_cfg.find_last_of(L'\\')) + L"\\nic-switch.log"; SYSTEMTIME t; GetLocalTime(&t);
+    wstring f = g_cfg.substr(0, g_cfg.find_last_of(L'\\')) + L"\\nic-switch_x64.log"; SYSTEMTIME t; GetLocalTime(&t);
     wchar_t ts[40]; wsprintfW(ts, L"%04d-%02d-%02d %02d:%02d:%02d ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     wstring x = wstring(ts) + m + L"\r\n"; int n = WideCharToMultiByte(CP_UTF8, 0, x.c_str(), (int)x.size(), nullptr, 0, nullptr, nullptr); std::string u(n, 0);
     WideCharToMultiByte(CP_UTF8, 0, x.c_str(), (int)x.size(), &u[0], n, nullptr, nullptr);
@@ -792,8 +792,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             { L"網卡清單", L"與 Windows「網路連線」資料夾一致" },
             { L"排程", L"由 Windows 工作排程器執行（\\NicSwitch\\Sched_編號），程式不需常駐" },
             { L"排程動作", L"套用方案、啟用網卡、停用網卡；可建立多筆，每日或每週" },
-            { L"錯過排程", L"睡眠或關機而錯過時，開機或喚醒後補跑；結果記於 nic-switch.log" },
-            { L"設定檔", L"與 exe 同資料夾的 nic-switch.xml" } };
+            { L"錯過排程", L"睡眠或關機而錯過時，開機或喚醒後補跑；結果記於 nic-switch_x64.log" },
+            { L"設定檔", L"與 exe 同資料夾的 nic-switch_x64.xml" } };
           for (int r = 0; r < (int)(sizeof rows / sizeof rows[0]); r++) { LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = r; it.pszText = (LPWSTR)rows[r][0]; ListView_InsertItem(hl, &it);
               ListView_SetItemText(hl, r, 1, (LPWSTR)rows[r][1]); } }
         g_status = Mk(-1, L"STATIC", L"就緒", SS_LEFT | WS_VISIBLE, 10, 536, 740, 24, ID_STATUS);
@@ -975,7 +975,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES }; InitCommonControlsEx(&ic);
-    wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); g_cfg = p; g_cfg = g_cfg.substr(0, g_cfg.find_last_of(L'\\')) + L"\\nic-switch.xml";
+    wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); g_cfg = p; g_cfg = g_cfg.substr(0, g_cfg.find_last_of(L'\\')) + L"\\nic-switch_x64.xml";
     LoadCfg();
     { int ac = 0; wchar_t** av = CommandLineToArgvW(GetCommandLineW(), &ac); vector<wstring> args;
       for (int i = 1; av && i < ac; i++) args.push_back(av[i]);

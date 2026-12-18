@@ -1,4 +1,4 @@
-# nic-switch
+# nic-switch_x64
 
 Windows 網卡管理小工具：查看與管理有線／無線網卡，一鍵套用事先設定的 IPv4 方案，並可排程自動切換。
 

@@ -44,8 +44,8 @@
   - 主體：目前使用者，`InteractiveToken`，`HighestAvailable`（使用者登入時才執行）。
   - 設定：`StartWhenAvailable`（錯過補跑）、`MultipleInstancesPolicy=IgnoreNew`、不因電池停止、執行上限 `PT5M`。
   - 動作：`<GUI 版 exe> --run-schedule <編號>`（無視窗，執行完即結束）。
-  - 說明欄：`nic-switch 排程 #N：動作／網卡／方案／週期時間`。
-- 執行結果追加到 `nic-switch.log`。
+  - 說明欄：`nic-switch_x64 排程 #N：動作／網卡／方案／週期時間`。
+- 執行結果追加到 `nic-switch_x64.log`。
 - 重複判斷：動作、網卡、（套用方案時的）方案、週期、（每週時的）星期、時間皆相同即視為重複，拒絕新增或修改。
 
 ## 7. 設定檔結構
@@ -77,4 +77,4 @@
 | 10 | 排程啟用時關閉視窗縮到系統匣 | 是 | 最小化一律縮到系統匣 |
 | 11 | 開機啟動並隱藏到系統匣 | 是 | |
 | 12 | 檔案版本／產品版本用時間戳記、檔名固定 | 是 | |
-| 13 | 推送 GitHub | 是 | 公開儲存庫 `mybobtw/nic-switch` |
+| 13 | 推送 GitHub | 是 | 公開儲存庫 `mybobtw/nic-switch_x64` |

@@ -5,9 +5,9 @@ build/
 *.ilk
 *.idb
 *.log
-nic-switch.xml
+nic-switch_x64.xml
 .vs/
 x64/
 Debug/
 Release/
-nic-switch.log
+nic-switch_x64.log

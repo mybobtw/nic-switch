@@ -1,4 +1,4 @@
-# nic-switch 功能說明
+# nic-switch_x64 功能說明
 
 Windows 網卡管理小工具。Win32 GUI + 命令列，MSVC x64 編譯。變更網卡設定需系統管理員權限（exe 內嵌 `requireAdministrator`）。
 
@@ -9,8 +9,8 @@ Windows 網卡管理小工具。Win32 GUI + 命令列，MSVC x64 編譯。變更
 | 語言／編譯 | C++（Win32 API），MSVC x64，`build.bat` 建置 |
 | 輸出 | `build\nic-switch_x64.exe`（單一檔案，GUI 與 CLI 共用）；檔名固定 |
 | 版本號 | 內嵌於 exe 的「檔案版本」「產品版本」，格式 `YYYYMMDD_HHMMSS`（建置時間）；視窗標題與「選項」頁也顯示 |
-| 設定檔 | exe 同資料夾 `nic-switch.xml`（UTF-8） |
-| 記錄檔 | exe 同資料夾 `nic-switch.log`（排程執行結果） |
+| 設定檔 | exe 同資料夾 `nic-switch_x64.xml`（UTF-8） |
+| 記錄檔 | exe 同資料夾 `nic-switch_x64.log`（排程執行結果） |
 | 圖示 | `network-tree.svg` → `res\app.ico`（`tools\make-ico.ps1` 產生），用於 exe、視窗、系統匣、選項頁 logo |
 | 實作方式 | 網卡清單：WMI `Win32_NetworkAdapter` + `GetAdaptersAddresses` + WLAN API；變更設定：`netsh`；排程：Windows 工作排程器（`schtasks`） |
 
@@ -54,7 +54,7 @@ Windows 網卡管理小工具。Win32 GUI + 命令列，MSVC x64 編譯。變更
 - Windows 端工作：
   - 位置 `\NicSwitch\Sched_<編號>`，「說明」欄含動作、網卡、方案、週期、時間。
   - 以使用者登入時執行、最高權限；錯過排程（睡眠或關機）於開機或喚醒後補跑；執行上限 5 分鐘。
-  - 實際執行 `nic-switch_x64.exe --run-schedule <編號>`（無視窗），結果記於 `nic-switch.log`。
+  - 實際執行 `nic-switch_x64.exe --run-schedule <編號>`（無視窗），結果記於 `nic-switch_x64.log`。
 
 ### 2.4 選項
 - 隨 Windows 開機自動啟動（HKCU Run，`--tray` 啟動後隱藏至系統匣）。
@@ -120,7 +120,7 @@ Windows 網卡管理小工具。Win32 GUI + 命令列，MSVC x64 編譯。變更
 .\nic-switch_x64.exe schedule-add --action disable --nic "乙太網路 2" --mode weekly --day fri --time 22:30
 ```
 
-## 5. 設定檔格式（`nic-switch.xml`）
+## 5. 設定檔格式（`nic-switch_x64.xml`）
 ```xml
 <Config>
   <Profiles>
@@ -136,7 +136,7 @@ Windows 網卡管理小工具。Win32 GUI + 命令列，MSVC x64 編譯。變更
 
 ## 6. 專案結構
 ```
-nic-switch/
+nic-switch_x64/
 ├─ src/main.cpp          主程式（GUI、CLI、排程、網卡列舉）
 ├─ res/app.rc, app.ico   版本資源與圖示
 ├─ tools/make-ico.ps1    由 SVG 圖形產生 app.ico
