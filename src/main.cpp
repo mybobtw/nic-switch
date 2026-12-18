@@ -458,6 +458,210 @@ static void CheckEnv() {
     if (!msg.empty()) MessageBoxW(nullptr, msg.c_str(), L"環境檢查", MB_ICONWARNING);
 }
 
+// ---------- 命令列 (CLI)：所有功能皆可由命令列操作 ----------
+static void Out(const wstring& t) {
+    static HANDLE o = INVALID_HANDLE_VALUE; static bool con = false, init = false;
+    if (!init) {
+        init = true; AttachConsole(ATTACH_PARENT_PROCESS); HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m;
+        if (h && h != INVALID_HANDLE_VALUE && !GetConsoleMode(h, &m)) { o = h; con = false; }   // 已導向檔案／管線
+        else { o = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr); con = true; }
+    }
+    if (o == INVALID_HANDLE_VALUE) return; DWORD w;
+    if (con) WriteConsoleW(o, t.c_str(), (DWORD)t.size(), &w, nullptr);
+    else { int n = WideCharToMultiByte(CP_UTF8, 0, t.c_str(), (int)t.size(), nullptr, 0, nullptr, nullptr); std::string u(n, 0);
+           WideCharToMultiByte(CP_UTF8, 0, t.c_str(), (int)t.size(), &u[0], n, nullptr, nullptr); WriteFile(o, u.data(), (DWORD)u.size(), &w, nullptr); }
+}
+static wstring JEsc(const wstring& v) { wstring o; for (wchar_t c : v) { if (c == L'"' || c == L'\\') { o += L'\\'; o += c; } else if (c < 32) o += L' '; else o += c; } return o; }
+static void CliHelp() {
+    Out(L"nic-switch 命令列（需系統管理員權限；請在「系統管理員」終端機執行）\r\n\r\n"
+        L"網卡\r\n"
+        L"  list [--json]                         列出網卡（與 Windows 網路連線一致）\r\n"
+        L"  show    --nic <名稱>                  顯示網卡的網路參數（IP、閘道、DNS…）\r\n"
+        L"  enable  --nic <名稱>                  啟用網卡\r\n"
+        L"  disable --nic <名稱>                  停用網卡\r\n"
+        L"  apply   --nic <名稱> --profile <編號|名稱>   將方案套用到網卡\r\n\r\n"
+        L"網路方案（1–20 組，預設 5 組）\r\n"
+        L"  profiles [--json]                     列出方案\r\n"
+        L"  profile-add    [--name X] [--dhcp | --ip A --mask M [--gw G] [--dns1 D] [--dns2 D]]\r\n"
+        L"  profile-set    --profile <編號|名稱> [--name X] [--dhcp|--static] [--ip A] [--mask M] [--gw G] [--dns1 D] [--dns2 D]\r\n"
+        L"  profile-delete --profile <編號|名稱>\r\n\r\n"
+        L"排程（寫入 Windows 工作排程器）\r\n"
+        L"  schedules [--json]                    列出排程與下次執行時間\r\n"
+        L"  schedule-add    --action apply|enable|disable --nic <名稱> [--profile P] --mode daily|weekly [--day 0-6|sun..sat] --time HH:MM [--disabled]\r\n"
+        L"  schedule-set    --id N [--action ..] [--nic ..] [--profile ..] [--mode ..] [--day ..] [--time ..] [--enabled|--disabled]\r\n"
+        L"  schedule-delete --id N\r\n"
+        L"  schedule-run    --id N                立即執行一筆排程（= --run-schedule N，工作排程器使用）\r\n\r\n"
+        L"其他\r\n"
+        L"  autostart [on|off]                    查詢／設定隨 Windows 開機自動啟動\r\n"
+        L"  version                               顯示版本\r\n"
+        L"  --tray                                啟動視窗並隱藏到系統匣\r\n"
+        L"  --help                                顯示本說明\r\n\r\n"
+        L"結束代碼：0 成功，1 執行失敗，2 參數錯誤。無參數則開啟視窗。\r\n"
+        L"提示：本程式是視窗程式，要在終端機等它跑完請用  Start-Process nic-switch.exe -Wait -NoNewWindow -ArgumentList ...\r\n");
+}
+struct CliArgs { vector<wstring> pos; std::map<wstring, wstring> kv; };
+static bool CliParse(const vector<wstring>& a, CliArgs& r) {
+    static const wchar_t* bools[] = { L"--json", L"--dhcp", L"--static", L"--disabled", L"--enabled" };
+    static const wchar_t* vals[] = { L"--nic", L"--profile", L"--name", L"--ip", L"--mask", L"--gw", L"--dns1", L"--dns2", L"--action", L"--mode", L"--day", L"--time", L"--id" };
+    for (size_t i = 1; i < a.size(); i++) {
+        if (a[i].rfind(L"--", 0) != 0) { r.pos.push_back(a[i]); continue; }
+        bool ok = false;
+        for (auto b : bools) if (a[i] == b) { r.kv[a[i]] = L"1"; ok = true; }
+        for (auto v : vals) if (a[i] == v) { if (i + 1 >= a.size()) { Out(L"參數 " + a[i] + L" 缺少值\r\n"); return false; } r.kv[a[i]] = a[++i]; ok = true; }
+        if (!ok) { Out(L"未知參數：" + a[i] + L"\r\n"); return false; }
+    }
+    return true;
+}
+static bool Has(const CliArgs& c, const wchar_t* k) { return c.kv.count(k) != 0; }
+static wstring Val(const CliArgs& c, const wchar_t* k) { auto i = c.kv.find(k); return i == c.kv.end() ? L"" : i->second; }
+static int ResolveProf(const wstring& s) {
+    wchar_t* end = nullptr; long v = wcstol(s.c_str(), &end, 10);
+    if (!s.empty() && end && !*end && v >= 1 && v <= (long)g_prof.size()) return (int)v - 1;
+    for (size_t i = 0; i < g_prof.size(); i++) if (_wcsicmp(g_prof[i].name.c_str(), s.c_str()) == 0) return (int)i;
+    return -1;
+}
+static bool ProfOk(const Prof& q) {
+    return q.dhcp || (ValidIp(q.ip) && ValidIp(q.mask) && (q.gw.empty() || ValidIp(q.gw)) && (q.dns1.empty() || ValidIp(q.dns1)) && (q.dns2.empty() || ValidIp(q.dns2)));
+}
+static wstring ProfDesc(const Prof& p) { return p.dhcp ? wstring(L"DHCP") : p.ip + L"/" + p.mask + L" gw " + p.gw + L" dns " + p.dns1 + L" " + p.dns2; }
+static void ProfFromArgs(const CliArgs& c, Prof& p) {
+    if (Has(c, L"--name")) p.name = Val(c, L"--name");
+    if (Has(c, L"--ip")) { p.ip = Val(c, L"--ip"); p.dhcp = false; } if (Has(c, L"--mask")) { p.mask = Val(c, L"--mask"); p.dhcp = false; }
+    if (Has(c, L"--gw")) { p.gw = Val(c, L"--gw"); p.dhcp = false; } if (Has(c, L"--dns1")) { p.dns1 = Val(c, L"--dns1"); p.dhcp = false; }
+    if (Has(c, L"--dns2")) { p.dns2 = Val(c, L"--dns2"); p.dhcp = false; }
+    if (Has(c, L"--static")) p.dhcp = false; if (Has(c, L"--dhcp")) p.dhcp = true;
+}
+static int ParseAction(wstring s) { for (auto& c : s) c = towlower(c); return (s == L"apply" || s == L"套用方案" || s == L"套用") ? 0 : (s == L"enable" || s == L"啟用網卡" || s == L"啟用") ? 1 : (s == L"disable" || s == L"停用網卡" || s == L"停用") ? 2 : -1; }
+static int ParseDay(wstring s) {
+    for (auto& c : s) c = towlower(c); static const wchar_t* en[] = { L"sun", L"mon", L"tue", L"wed", L"thu", L"fri", L"sat" }, *zh[] = { L"日", L"一", L"二", L"三", L"四", L"五", L"六" };
+    for (int i = 0; i < 7; i++) if (s == en[i] || s == zh[i]) return i;
+    if (s.size() == 1 && s[0] >= L'0' && s[0] <= L'6') return s[0] - L'0'; return -1;
+}
+static bool ParseTime(const wstring& s, int& h, int& m) { return swscanf_s(s.c_str(), L"%d:%d", &h, &m) == 2 && h >= 0 && h <= 23 && m >= 0 && m <= 59; }
+static wstring SchedDesc(const Sched& e) {
+    static const wchar_t* dn[] = { L"sun", L"mon", L"tue", L"wed", L"thu", L"fri", L"sat" }; wchar_t t[16]; wsprintfW(t, L"%02d:%02d", e.hh, e.mm);
+    return wstring(e.action == 0 ? L"apply" : e.action == 1 ? L"enable" : L"disable") + L"\t" + e.nic + L"\t" + (e.action == 0 ? CurProf(e.prof).name : L"-") + L"\t" +
+           (e.mode == 0 ? wstring(L"daily") : L"weekly " + wstring(dn[e.day % 7])) + L"\t" + t;
+}
+// 套用 --action/--nic/--profile/--mode/--day/--time/--enabled/--disabled 到排程；失敗回傳 false 並已輸出訊息
+static bool SchedFromArgs(const CliArgs& c, Sched& e, const vector<Nic>& nics) {
+    if (Has(c, L"--action")) { e.action = ParseAction(Val(c, L"--action")); if (e.action < 0) { Out(L"--action 須為 apply、enable 或 disable\r\n"); return false; } }
+    if (Has(c, L"--nic")) { wstring q = Val(c, L"--nic"), f; for (auto& n : nics) if (_wcsicmp(n.name.c_str(), q.c_str()) == 0) f = n.name;
+        if (f.empty()) { Out(L"找不到網卡：" + q + L"\r\n"); return false; } e.nic = f; }
+    if (Has(c, L"--profile")) { int i = ResolveProf(Val(c, L"--profile")); if (i < 0) { Out(L"找不到方案：" + Val(c, L"--profile") + L"\r\n"); return false; } e.prof = i; }
+    if (Has(c, L"--mode")) { wstring m = Val(c, L"--mode"); for (auto& ch : m) ch = towlower(ch);
+        if (m == L"daily" || m == L"每日") e.mode = 0; else if (m == L"weekly" || m == L"每週") e.mode = 1; else { Out(L"--mode 須為 daily 或 weekly\r\n"); return false; } }
+    if (Has(c, L"--day")) { int d = ParseDay(Val(c, L"--day")); if (d < 0) { Out(L"--day 須為 0-6 或 sun..sat（0 = 週日）\r\n"); return false; } e.day = d; }
+    if (Has(c, L"--time")) { if (!ParseTime(Val(c, L"--time"), e.hh, e.mm)) { Out(L"--time 須為 HH:MM（00:00–23:59）\r\n"); return false; } }
+    if (Has(c, L"--enabled")) e.en = true; if (Has(c, L"--disabled")) e.en = false;
+    return true;
+}
+// 回傳 -1 表示不是命令列指令，應啟動視窗
+static int RunCli(const vector<wstring>& a) {
+    if (a.empty()) return -1;
+    wstring cmd = a[0]; for (auto& ch : cmd) ch = towlower(ch);
+    if (cmd == L"--tray") return -1;
+    if (cmd == L"--run-schedule") return a.size() > 1 ? ExecSchedule(_wtoi(a[1].c_str())) : 2;
+    if (cmd == L"--help" || cmd == L"-h" || cmd == L"/?" || cmd == L"help") { CliHelp(); return 0; }
+    if (cmd == L"version" || cmd == L"--version") { Out(wstring(APP_VER) + L"\r\n"); return 0; }
+    CliArgs c; if (!CliParse(a, c)) return 2;
+    bool json = Has(c, L"--json");
+    // ---- 方案 ----
+    if (cmd == L"profiles") {
+        if (json) { wstring o = L"["; for (size_t i = 0; i < g_prof.size(); i++) { const Prof& p = g_prof[i];
+            o += wstring(i ? L"," : L"") + L"\r\n  {\"id\":" + std::to_wstring(i + 1) + L",\"name\":\"" + JEsc(p.name) + L"\",\"dhcp\":" + (p.dhcp ? L"true" : L"false") + L",\"ip\":\"" + JEsc(p.ip) +
+                 L"\",\"mask\":\"" + JEsc(p.mask) + L"\",\"gateway\":\"" + JEsc(p.gw) + L"\",\"dns1\":\"" + JEsc(p.dns1) + L"\",\"dns2\":\"" + JEsc(p.dns2) + L"\"}"; }
+            Out(o + L"\r\n]\r\n"); }
+        else for (size_t i = 0; i < g_prof.size(); i++) Out(std::to_wstring(i + 1) + L"\t" + g_prof[i].name + L"\t" + ProfDesc(g_prof[i]) + L"\r\n");
+        return 0;
+    }
+    if (cmd == L"profile-add") {
+        if ((int)g_prof.size() >= MAX_PROF) { Out(L"方案數已達上限 20 組\r\n"); return 1; }
+        Prof p = NewProf((int)g_prof.size() + 1); ProfFromArgs(c, p);
+        if (!ProfOk(p)) { Out(L"IP 格式錯誤（固定 IP 需有效的 --ip 與 --mask）\r\n"); return 2; }
+        g_prof.push_back(p); SaveAll(); Out(L"已新增方案 " + std::to_wstring(g_prof.size()) + L"：" + p.name + L"\r\n"); return 0;
+    }
+    if (cmd == L"profile-set" || cmd == L"profile-delete") {
+        if (!Has(c, L"--profile")) { Out(L"缺少 --profile <編號|名稱>\r\n"); return 2; }
+        int i = ResolveProf(Val(c, L"--profile")); if (i < 0) { Out(L"找不到方案：" + Val(c, L"--profile") + L"\r\n"); return 1; }
+        if (cmd == L"profile-delete") {
+            if (g_prof.size() <= 1) { Out(L"至少保留一組方案\r\n"); return 1; }
+            wstring nm = g_prof[i].name; g_prof.erase(g_prof.begin() + i);
+            for (auto& e : g_sch) { if (e.prof == i) e.prof = 0; else if (e.prof > i) e.prof--; }
+            SaveAll(); Out(L"已刪除方案：" + nm + L"\r\n"); return 0;
+        }
+        Prof p = g_prof[i]; ProfFromArgs(c, p); if (p.name.empty()) p.name = g_prof[i].name;
+        if (!ProfOk(p)) { Out(L"IP 格式錯誤（固定 IP 需有效的 --ip 與 --mask）\r\n"); return 2; }
+        g_prof[i] = p; SaveAll(); Out(L"已更新方案 " + std::to_wstring(i + 1) + L"：" + p.name + L"（" + ProfDesc(p) + L"）\r\n"); return 0;
+    }
+    // ---- 排程 ----
+    if (cmd == L"schedules") {
+        if (json) { wstring o = L"["; for (size_t i = 0; i < g_sch.size(); i++) { const Sched& e = g_sch[i]; wchar_t t[16]; wsprintfW(t, L"%02d:%02d", e.hh, e.mm);
+            o += wstring(i ? L"," : L"") + L"\r\n  {\"id\":" + std::to_wstring(e.id) + L",\"enabled\":" + (e.en ? L"true" : L"false") + L",\"action\":\"" +
+                 (e.action == 0 ? L"apply" : e.action == 1 ? L"enable" : L"disable") + L"\",\"nic\":\"" + JEsc(e.nic) + L"\",\"profile\":\"" + JEsc(e.action == 0 ? CurProf(e.prof).name : L"") +
+                 L"\",\"mode\":\"" + (e.mode == 0 ? L"daily" : L"weekly") + L"\",\"day\":" + std::to_wstring(e.day) + L",\"time\":\"" + t + L"\",\"nextRun\":\"" + JEsc(e.en ? TaskNextRun(e.id) : L"") + L"\"}"; }
+            Out(o + L"\r\n]\r\n"); }
+        else for (auto& e : g_sch) Out(std::to_wstring(e.id) + L"\t" + (e.en ? L"on" : L"off") + L"\t" + SchedDesc(e) + L"\t" + (e.en ? TaskNextRun(e.id) : L"-") + L"\r\n");
+        return 0;
+    }
+    if (cmd == L"schedule-add" || cmd == L"schedule-set" || cmd == L"schedule-delete" || cmd == L"schedule-run") {
+        if (cmd == L"schedule-add") {
+            if (!Has(c, L"--action") || !Has(c, L"--nic") || !Has(c, L"--mode") || !Has(c, L"--time")) { Out(L"schedule-add 需要 --action、--nic、--mode、--time\r\n"); return 2; }
+            Sched e; auto nics = EnumNics(); if (!SchedFromArgs(c, e, nics)) return 2;
+            if (e.action == 0 && !Has(c, L"--profile")) { Out(L"action 為 apply 時需要 --profile\r\n"); return 2; }
+            if (e.mode == 1 && !Has(c, L"--day")) { Out(L"weekly 需要 --day\r\n"); return 2; }
+            if (DupSched(e, -1)) { Out(L"已有相同的排程，未新增\r\n"); return 1; }
+            e.id = g_nextId++; g_sch.push_back(e); SaveAll(); bool ok = TaskSync(e);
+            Out(ok ? L"排程 #" + std::to_wstring(e.id) + L" 已建立" + (e.en ? L"，下次執行：" + TaskNextRun(e.id) : L"（未啟用）") + L"\r\n" : L"排程 #" + std::to_wstring(e.id) + L" 已儲存，但寫入工作排程器失敗（請確認以系統管理員身分執行）\r\n");
+            return ok ? 0 : 1;
+        }
+        if (!Has(c, L"--id")) { Out(L"缺少 --id N\r\n"); return 2; }
+        int id = _wtoi(Val(c, L"--id").c_str()), i = -1; for (size_t k = 0; k < g_sch.size(); k++) if (g_sch[k].id == id) i = (int)k;
+        if (i < 0) { Out(L"找不到排程 #" + Val(c, L"--id") + L"\r\n"); return 1; }
+        if (cmd == L"schedule-run") return ExecSchedule(id);
+        if (cmd == L"schedule-delete") { TaskDelete(id); g_sch.erase(g_sch.begin() + i); SaveAll(); Out(L"已刪除排程 #" + std::to_wstring(id) + L"\r\n"); return 0; }
+        Sched e = g_sch[i]; auto nics = EnumNics(); if (!SchedFromArgs(c, e, nics)) return 2;
+        if (DupSched(e, i)) { Out(L"已有相同的排程，未修改\r\n"); return 1; }
+        g_sch[i] = e; SaveAll(); bool ok = TaskSync(e);
+        Out(ok ? L"排程 #" + std::to_wstring(id) + L" 已更新" + (e.en ? L"，下次執行：" + TaskNextRun(id) : L"（未啟用）") + L"\r\n" : L"已儲存，但寫入工作排程器失敗\r\n"); return ok ? 0 : 1;
+    }
+    // ---- 選項 ----
+    if (cmd == L"autostart") {
+        if (!c.pos.empty()) { wstring v = c.pos[0]; for (auto& ch : v) ch = towlower(ch);
+            if (v == L"on") AutoSet(true); else if (v == L"off") AutoSet(false); else { Out(L"autostart 參數須為 on 或 off\r\n"); return 2; } }
+        Out(wstring(L"autostart: ") + (AutoGet() ? L"on" : L"off") + L"\r\n"); return 0;
+    }
+    // ---- 網卡 ----
+    auto nics = EnumNics();
+    if (cmd == L"list") {
+        if (json) {
+            wstring o = L"[";
+            for (size_t i = 0; i < nics.size(); i++) { const Nic& n = nics[i];
+                o += wstring(i ? L"," : L"") + L"\r\n  {\"name\":\"" + JEsc(n.name) + L"\",\"type\":\"" + JEsc(n.type) + L"\",\"status\":\"" + JEsc(n.status) +
+                     L"\",\"signal\":\"" + JEsc(n.signal) + L"\",\"ipv4\":\"" + JEsc(n.ip) + L"\",\"description\":\"" + JEsc(n.desc) + L"\"}"; }
+            Out(o + L"\r\n]\r\n");
+        } else {
+            Out(L"名稱\t類型\t狀態\t訊號\tIPv4\t說明\r\n");
+            for (auto& n : nics) Out(n.name + L"\t" + n.type + L"\t" + n.status + L"\t" + n.signal + L"\t" + n.ip + L"\t" + n.desc + L"\r\n");
+        }
+        return 0;
+    }
+    if (cmd != L"show" && cmd != L"enable" && cmd != L"disable" && cmd != L"apply") { Out(L"未知指令：" + a[0] + L"\r\n"); CliHelp(); return 2; }
+    if (!Has(c, L"--nic")) { Out(L"缺少 --nic <名稱>\r\n"); return 2; }
+    wstring nicArg = Val(c, L"--nic"), nic; const Nic* sel = nullptr;
+    for (auto& n : nics) if (_wcsicmp(n.name.c_str(), nicArg.c_str()) == 0) { nic = n.name; sel = &n; break; }
+    if (nic.empty()) { Out(L"找不到網卡：" + nicArg + L"\r\n可用網卡：\r\n"); for (auto& n : nics) Out(L"  " + n.name + L"\r\n"); return 1; }
+    if (cmd == L"show") { Out(L"名稱：" + sel->name + L"\r\n類型：" + sel->type + L"\r\n狀態：" + sel->status + L"\r\n" + sel->detail + L"\r\n"); return 0; }
+    if (cmd == L"apply") {
+        if (!Has(c, L"--profile")) { Out(L"缺少 --profile <編號|名稱>\r\n"); return 2; }
+        int idx = ResolveProf(Val(c, L"--profile")); if (idx < 0) { Out(L"找不到方案：" + Val(c, L"--profile") + L"（用 profiles 查看）\r\n"); return 1; }
+        wstring r = ApplyProfile(nic, g_prof[idx]); Out(r + L"\r\n"); return r.rfind(L"已套用", 0) == 0 ? 0 : 1;
+    }
+    bool en = cmd == L"enable";
+    int rc = RunCmd(L"interface set interface name=\"" + nic + L"\" admin=" + (en ? L"enabled" : L"disabled"));
+    Out(rc ? L"操作失敗（請確認以系統管理員身分執行）\r\n" : (en ? L"已啟用 " : L"已停用 ") + nic + L"\r\n"); return rc ? 1 : 0;
+}
+
 static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CREATE: {
@@ -716,8 +920,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES }; InitCommonControlsEx(&ic);
     wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); g_cfg = p; g_cfg = g_cfg.substr(0, g_cfg.find_last_of(L'\\')) + L"\\nic-switch.xml";
     LoadCfg();
-    { int ac = 0; wchar_t** av = CommandLineToArgvW(GetCommandLineW(), &ac);
-      for (int i = 0; av && i + 1 < ac; i++) if (!wcscmp(av[i], L"--run-schedule")) return ExecSchedule(_wtoi(av[i + 1])); }
+    { int ac = 0; wchar_t** av = CommandLineToArgvW(GetCommandLineW(), &ac); vector<wstring> args;
+      for (int i = 1; av && i < ac; i++) args.push_back(av[i]);
+      int rc = RunCli(args); if (rc >= 0) return rc; }
     CheckEnv();
     g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"NicSwitch";
