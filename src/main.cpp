@@ -1157,6 +1157,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 cd->clrText = st == L"已連線" ? RGB(0,140,40) : st == L"未連線" ? RGB(215,110,0) : RGB(200,30,30);
                 return CDRF_NEWFONT;
             }
+            if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) { cd->clrText = GetSysColor(COLOR_WINDOWTEXT); return CDRF_NEWFONT; }   // 其他欄用一般顏色（clrText 會沿用上一欄，須重設）
             return CDRF_DODEFAULT;
         }
         if (nh->idFrom == ID_TAB && nh->code == TCN_SELCHANGE) ShowPage(TabCtrl_GetCurSel(g_tab));
