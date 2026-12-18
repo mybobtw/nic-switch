@@ -327,6 +327,7 @@ static wstring TaskNextRun(int id) {
     size_t a = u.find(L"\",\""); if (a == wstring::npos) return L"?"; a += 3; size_t e = u.find(L"\",\"", a); if (e == wstring::npos) return L"?";
     wstring t = u.substr(a, e - a); return t == L"N/A" || t == L"不適用" ? L"-" : t;
 }
+static const wchar_t* ActName(int a);
 static bool TaskCreate(const Sched& e) {
     static const wchar_t* dn[] = { L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday" };
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -334,7 +335,10 @@ static bool TaskCreate(const Sched& e) {
     wchar_t tm[32]; wsprintfW(tm, L"2026-01-01T%02d:%02d:00", e.hh, e.mm);
     wstring sch = e.mode == 0 ? L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>"
                               : L"<ScheduleByWeek><DaysOfWeek><" + wstring(dn[e.day % 7]) + L"/></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>";
+    wstring desc = L"nic-switch 排程 #" + std::to_wstring(e.id) + L"：" + ActName(e.action) + L"／" + e.nic + (e.action == 0 ? L"／" + CurProf(e.prof).name : L"") +
+        L"／" + (e.mode == 0 ? L"每日" : L"每週") + wstring(tm + 11);
     wstring x = L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">"
+        L"<RegistrationInfo><Description>" + Esc(desc) + L"</Description></RegistrationInfo>"
         L"<Triggers><CalendarTrigger><StartBoundary>" + wstring(tm) + L"</StartBoundary><Enabled>true</Enabled>" + sch + L"</CalendarTrigger></Triggers>"
         L"<Principals><Principal id=\"Author\"><UserId>" + Esc(wstring(dom) + L"\\" + un) + L"</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>"
         L"<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
@@ -424,6 +428,11 @@ static void LoadSchedUi() {
     SendMessageW(H(ID_S_EN), BM_SETCHECK, e.en, 0); EnableWindow(H(ID_S_DAY), e.mode == 1); EnableWindow(H(ID_S_PROF), e.action == 0);
     SetWindowTextW(H(ID_S_HH), std::to_wstring(e.hh).c_str()); SetWindowTextW(H(ID_S_MM), std::to_wstring(e.mm).c_str());
     int c = (int)SendMessageW(H(ID_S_NIC), CB_FINDSTRINGEXACT, -1, (LPARAM)e.nic.c_str()); if (c >= 0) SendMessageW(H(ID_S_NIC), CB_SETCURSEL, c, 0);
+}
+static bool DupSched(const Sched& e, int skip) {
+    for (int i = 0; i < (int)g_sch.size(); i++) { if (i == skip) continue; const Sched& o = g_sch[i];
+        if (o.action == e.action && o.nic == e.nic && (e.action != 0 || o.prof == e.prof) && o.mode == e.mode && (e.mode == 0 || o.day == e.day) && o.hh == e.hh && o.mm == e.mm) return true; }
+    return false;
 }
 static bool ReadSchedUi(Sched& e) {
     int hh = _wtoi(Txt(ID_S_HH).c_str()), mm = _wtoi(Txt(ID_S_MM).c_str());
@@ -662,12 +671,16 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             p = q; SaveAll(); RefreshProfCombos(); SetStatus(L"方案已儲存"); break; }
         case ID_S_MODE: if (ev == CBN_SELCHANGE) EnableWindow(H(ID_S_DAY), SendMessageW(H(ID_S_MODE), CB_GETCURSEL, 0, 0) == 1); break;
         case ID_S_ACT: if (ev == CBN_SELCHANGE) EnableWindow(H(ID_S_PROF), SendMessageW(H(ID_S_ACT), CB_GETCURSEL, 0, 0) == 0); break;
-        case ID_S_ADD: { Sched e; if (!ReadSchedUi(e)) break; e.id = g_nextId++; g_sch.push_back(e); SaveAll();
+        case ID_S_ADD: { Sched e; if (!ReadSchedUi(e)) break;
+            if (DupSched(e, -1)) { MessageBoxW(h, L"已有相同的排程（動作、網卡、週期、時間都相同），未新增。", L"排程", MB_ICONWARNING); break; }
+            e.id = g_nextId++; g_sch.push_back(e); SaveAll();
             bool ok = TaskSync(e); RefreshSchedList(); wstring nx = ok && e.en ? TaskNextRun(e.id) : L"";
             SetStatus(ok ? L"排程已建立" : L"寫入工作排程器失敗");
             MessageBoxW(h, ok ? (L"排程已建立並啟用。\r\n下次執行：" + nx).c_str() : L"已儲存設定，但寫入 Windows 工作排程器失敗（請確認以系統管理員身分執行）。", L"排程", ok ? MB_ICONINFORMATION : MB_ICONWARNING); break; }
         case ID_S_UPD: { int i = SelSch(); if (i < 0 || i >= (int)g_sch.size()) { SetStatus(L"請先選取排程"); break; }
-            Sched e = g_sch[i]; if (!ReadSchedUi(e)) break; g_sch[i] = e; SaveAll();
+            Sched e = g_sch[i]; if (!ReadSchedUi(e)) break;
+            if (DupSched(e, i)) { MessageBoxW(h, L"已有相同的排程（動作、網卡、週期、時間都相同），未修改。", L"排程", MB_ICONWARNING); break; }
+            g_sch[i] = e; SaveAll();
             bool ok = TaskSync(e); RefreshSchedList(); ListView_SetItemState(H(ID_S_LIST), i, LVIS_SELECTED, LVIS_SELECTED);
             SetStatus(ok ? L"排程已更新" : L"寫入工作排程器失敗");
             MessageBoxW(h, ok ? L"排程已更新。" : L"已儲存設定，但寫入 Windows 工作排程器失敗。", L"排程", ok ? MB_ICONINFORMATION : MB_ICONWARNING); break; }
