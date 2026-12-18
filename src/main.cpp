@@ -387,13 +387,13 @@ static void ShowDetail() {
 }
 // 各欄寬依內容自動調整（至少容納標題）；下載／上傳每秒變動，用固定寬度避免跳動
 static void AutoCols() {
+    static const wchar_t* hd[] = { L"名稱", L"類型", L"狀態", L"訊號", L"IPv4", L"下載", L"上傳", L"說明" };
     HDC sdc = GetDC(nullptr); double k = GetDeviceCaps(sdc, LOGPIXELSX) / 96.0; ReleaseDC(nullptr, sdc);
-    for (int i = 0; i < 8; i++) {
-        ListView_SetColumnWidth(g_list, i, LVSCW_AUTOSIZE); int wc = ListView_GetColumnWidth(g_list, i);
-        ListView_SetColumnWidth(g_list, i, LVSCW_AUTOSIZE_USEHEADER); int wh = ListView_GetColumnWidth(g_list, i);
-        int w = std::max(wc, wh) + (int)(8 * k); if (i == 5 || i == 6) w = std::max(w, (int)(110 * k));
-        ListView_SetColumnWidth(g_list, i, w);
-    }
+    int w[8]; for (int i = 0; i < 8; i++) w[i] = ListView_GetStringWidth(g_list, hd[i]) + (int)(20 * k);   // 標題 + 排序箭頭
+    int rate = ListView_GetStringWidth(g_list, L"999.99 MB/s"); w[5] = std::max(w[5], rate); w[6] = std::max(w[6], rate);
+    for (auto& n : g_nics) { const wstring* t[] = { &n.name, &n.type, &n.status, &n.signal, &n.ip, nullptr, nullptr, &n.desc };
+        for (int i = 0; i < 8; i++) if (t[i]) w[i] = std::max(w[i], ListView_GetStringWidth(g_list, t[i]->c_str())); }
+    for (int i = 0; i < 8; i++) ListView_SetColumnWidth(g_list, i, w[i] + (int)(16 * k));
 }
 static void Repopulate(const wstring& keep) {
     ListView_DeleteAllItems(g_list); int selIdx = -1;
