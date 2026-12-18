@@ -247,6 +247,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // page 3
         Mk(3, L"BUTTON", L"隨 Windows 開機自動啟動（啟動後隱藏至系統匣）", BS_AUTOCHECKBOX | WS_TABSTOP, 40, 60, 500, 26, ID_O_AUTO);
         Lbl(3, (L"版本：" + wstring(APP_VER)).c_str(), 40, 110, 400);
+        { HWND lg = Mk(3, L"STATIC", L"", SS_ICON, 40, 150, 128, 128, 0);
+          SendMessageW(lg, STM_SETICON, (WPARAM)(HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 128, 128, 0), 0); }
         g_status = Mk(-1, L"STATIC", L"就緒", SS_LEFT | WS_VISIBLE, 10, 460, 740, 24, ID_STATUS);
         AddItems(ID_S_MODE, { L"每日", L"每週" });
         AddItems(ID_S_DAY, { L"週日", L"週一", L"週二", L"週三", L"週四", L"週五", L"週六" });
@@ -260,7 +262,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         EnumChildWindows(h, [](HWND c, LPARAM) -> BOOL { SendMessageW(c, WM_SETFONT, (WPARAM)g_font, TRUE); return TRUE; }, 0);
         RefreshNics(true); ShowPage(0);
         g_nid = { sizeof g_nid }; g_nid.hWnd = h; g_nid.uID = 1; g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-        g_nid.uCallbackMessage = WM_TRAY; g_nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION); wcscpy_s(g_nid.szTip, L"Nic Switch");
+        g_nid.uCallbackMessage = WM_TRAY; g_nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)); wcscpy_s(g_nid.szTip, L"Nic Switch");
         Shell_NotifyIconW(NIM_ADD, &g_nid);
         SetTimer(h, ID_TM_POLL, 3000, nullptr); SetTimer(h, ID_TM_SCHED, 10000, nullptr);
         return 0; }
@@ -362,7 +364,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     LoadCfg();
     g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"NicSwitch";
-    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
     RegisterClassW(&wc);
     RECT r{ 0, 0, 760, 495 }; AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
     HWND w = CreateWindowW(L"NicSwitch", (L"網卡切換工具 " + wstring(APP_VER)).c_str(), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
