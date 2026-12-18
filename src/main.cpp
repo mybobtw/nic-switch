@@ -981,8 +981,10 @@ static LRESULT CALLBACK WifiProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
             if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->nmcd.dwItemSpec < g_wd->nets.size()) {
                 const WNet& n = g_wd->nets[cd->nmcd.dwItemSpec];
-                if (cd->iSubItem == 1) { int lv = SigLevelOf(n.pct); cd->clrText = lv == 1 ? RGB(0,140,40) : lv == 2 ? RGB(215,110,0) : RGB(200,30,30); return CDRF_NEWFONT; }
-                if (cd->iSubItem == 3 && n.connected) { cd->clrText = RGB(0,140,40); return CDRF_NEWFONT; }
+                cd->clrText = GetSysColor(COLOR_WINDOWTEXT);   // clrText 會沿用上一欄，每欄都要重設
+                if (cd->iSubItem == 1) { int lv = SigLevelOf(n.pct); cd->clrText = lv == 1 ? RGB(0,140,40) : lv == 2 ? RGB(215,110,0) : RGB(200,30,30); }
+                if (cd->iSubItem == 3) cd->clrText = n.connected ? RGB(0,140,40) : n.saved ? RGB(0,90,200) : GetSysColor(COLOR_WINDOWTEXT);   // 已連線＝綠、已儲存＝藍
+                return CDRF_NEWFONT;
             }
             return CDRF_DODEFAULT;
         }
