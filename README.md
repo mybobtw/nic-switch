@@ -14,25 +14,24 @@ Windows 網卡管理小工具：查看與管理有線／無線網卡，一鍵套
 
 ## 下載
 
-到 [Releases](../../releases) 下載，兩個檔案放在同一資料夾：
+到 [Releases](../../releases) 下載 `nic-switch_x64.exe`（單一檔案，不需安裝）：
 
 | 檔案 | 用途 |
 |---|---|
-| `nic-switch.exe` | GUI 版（視窗） |
-| `nic-switch.com` | CLI 主控台版（逐頁說明、可取得結束代碼） |
+| `nic-switch_x64.exe` | 單一執行檔：視窗（GUI）與命令列（CLI）共用 |
 
 ## 快速使用
 
-**視窗**：以系統管理員身分執行 `nic-switch.exe`。
+**視窗**：以系統管理員身分執行 `nic-switch_x64.exe`。
 
 **命令列**（系統管理員終端機）：
 
 ```powershell
-nic-switch /?                                           # 說明（逐頁顯示）
-nic-switch list                                         # 列出網卡
-nic-switch apply --nic "乙太網路" --profile 2           # 套用方案
-nic-switch schedule-add --action disable --nic "乙太網路 2" --mode weekly --day fri --time 22:30
-nic-switch /? >> readme.txt                             # 說明寫入檔案
+.\nic-switch_x64.exe /?                                     # 說明
+.\nic-switch_x64.exe list                                   # 列出網卡
+.\nic-switch_x64.exe apply --nic "乙太網路" --profile 2     # 套用方案
+.\nic-switch_x64.exe schedule-add --action disable --nic "乙太網路 2" --mode weekly --day fri --time 22:30
+.\nic-switch_x64.exe /? >> readme.txt                       # 說明寫入檔案
 ```
 
 ## 從原始碼建置
@@ -43,7 +42,7 @@ nic-switch /? >> readme.txt                             # 說明寫入檔案
 .\build.bat
 ```
 
-產出 `build\nic-switch.exe` 與 `build\nic-switch.com`；檔案版本為建置時間 `YYYYMMDD_HHMMSS`。
+產出 `build\nic-switch_x64.exe`；檔案版本為建置時間 `YYYYMMDD_HHMMSS`。
 
 ## 文件
 

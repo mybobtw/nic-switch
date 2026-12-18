@@ -8,7 +8,7 @@
 |---|---|
 | 作業系統 | Windows（已在 Windows 11 上開發） |
 | 編譯器／架構 | MSVC，x64 |
-| 權限 | GUI 版 `requireAdministrator`；CLI 版 `asInvoker`（變更網卡與排程仍需管理員） |
+| 權限 | `requireAdministrator`（單一執行檔，GUI 與 CLI 共用） |
 | 相依 | `netsh.exe`、`schtasks.exe`、WMI、`iphlpapi.dll`、`wlanapi.dll`、MSXML6（皆為 Windows 內建） |
 
 ## 3. 資料來源與系統呼叫
@@ -55,12 +55,12 @@
 - 指令與參數：見 `features.md` 第 4 節；`--help` 為英文。
 - 結束代碼：0 成功、1 執行失敗、2 參數錯誤。
 - 輸出：標準輸出；導向檔案／管線時為 UTF-8（無 BOM）。
-- 兩個執行檔：`nic-switch.exe`（GUI 子系統）、`nic-switch.com`（主控台子系統，同一份原始碼以 `-DNIC_CONSOLE` 編譯）。
+- 單一執行檔（GUI 子系統）：先讀取標準輸出代碼再 `AttachConsole`，以支援轉向；終端機不等待它結束，互動時結束後補送 Enter 重繪提示字元。
 
 ## 9. 版本與建置
 - 版本：`YYYYMMDD_HHMMSS`（建置時間）寫入 `VERSIONINFO` 的 `FileVersion`、`ProductVersion`；數字欄位拆為 `YYYY,MMDD,HHMM,SS`。
-- 輸出檔名固定，不含版本號。
-- 建置腳本：`build.bat`（`rc` 編資源 → `cl` 編兩個版本）。
+- 輸出檔名固定為 `nic-switch_x64.exe`，不含版本號。
+- 建置腳本：`build.bat`（`rc` 編資源 → `cl` 編譯）。
 
 ## 10. 與 `AGENTS.md` 規範對照
 | 條 | 要求 | 實作 | 備註 |
@@ -69,7 +69,7 @@
 | 2 | 程式碼、指令、識別碼、錯誤訊息保持原樣 | 是 | |
 | 3 | `.md` 放 `\docs`（根目錄僅 `README.md`） | 是 | |
 | 4 | MSVC、x64 | 是 | |
-| 5 | 啟動環境檢查並彈窗附安裝指令 | GUI 版：檢查 `netsh.exe`、`iphlpapi.dll`、管理員權限 | 未檢查 `schtasks.exe`、WMI；CLI 不彈窗 |
+| 5 | 啟動環境檢查並彈窗附安裝指令 | 檢查 `netsh.exe`、`iphlpapi.dll`、管理員權限 | 未檢查 `schtasks.exe`、WMI；CLI 模式不彈窗 |
 | 6 | 完整 GUI | 是 | |
 | 7 | 標籤、頁籤、按鈕色彩區分 | 頁籤各色、按鈕依功能分色、標籤為藍字 | |
 | 8 | 全域字型 14px | 子視窗字型高度 -14（像素） | 系統訊息方塊沿用系統字型 |

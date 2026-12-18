@@ -5,13 +5,13 @@
 .\build.bat
 ```
 - 需 Visual Studio（MSVC，x64）。`build.bat` 內寫死路徑 `C:\Program Files\Microsoft Visual Studio\18\Community`，版本不同請修改。
-- 產出 `build\nic-switch.exe`（GUI 版）與 `build\nic-switch.com`（CLI 主控台版）。
+- 產出 `build\nic-switch_x64.exe`（單一執行檔，GUI 與 CLI 共用）。
 - 版本號為建置時間 `YYYYMMDD_HHMMSS`：右鍵 exe → 內容 → 詳細資料 →「檔案版本」可見。
 
 ## 2. 啟動
-- 雙擊 `nic-switch.exe`（會跳 UAC，需系統管理員權限）。
+- 雙擊 `nic-switch_x64.exe`（會跳 UAC，需系統管理員權限）。
 - 啟動時自動檢查環境（`netsh.exe`、`iphlpapi.dll`、管理員權限）；缺少時跳出視窗並附修復指令。
-- `nic-switch.exe --tray`：啟動後直接隱藏到系統匣。
+- `nic-switch_x64.exe --tray`：啟動後直接隱藏到系統匣。
 
 ## 3. 視窗操作
 
@@ -49,15 +49,17 @@
 - 雙擊匣圖示還原；右鍵 →「顯示」或「結束」（真正結束）。
 
 ## 4. 命令列
-需在系統管理員終端機使用（變更網卡與排程需要）。輸入 `nic-switch`（不加副檔名）會優先執行 `.com` 版；`nic-switch /?` 逐頁顯示（Space／Enter 下一頁，Q 離開）。
+需在系統管理員終端機使用（變更網卡與排程需要）。支援輸出轉向（`>`、`>>`、管線）。
+
+注意：`nic-switch_x64.exe` 是視窗（GUI）程式，終端機不會等它跑完，也拿不到結束代碼；要等待可用 `Start-Process .\nic-switch_x64.exe -Wait -NoNewWindow -ArgumentList "list"`。互動時程式輸出結束後會自動補送一次 Enter，讓提示字元重繪。
 
 ```powershell
-nic-switch list --json
-nic-switch show --nic "乙太網路"
-nic-switch apply --nic "乙太網路" --profile 2
-nic-switch profile-set --profile 1 --ip 192.168.1.50 --mask 255.255.255.0 --gw 192.168.1.1 --dns1 8.8.8.8
-nic-switch schedule-add --action disable --nic "乙太網路 2" --mode weekly --day fri --time 22:30
-nic-switch /? >> readme.txt          # 把說明寫入檔案
+.\nic-switch_x64.exe list --json
+.\nic-switch_x64.exe show --nic "乙太網路"
+.\nic-switch_x64.exe apply --nic "乙太網路" --profile 2
+.\nic-switch_x64.exe profile-set --profile 1 --ip 192.168.1.50 --mask 255.255.255.0 --gw 192.168.1.1 --dns1 8.8.8.8
+.\nic-switch_x64.exe schedule-add --action disable --nic "乙太網路 2" --mode weekly --day fri --time 22:30
+.\nic-switch_x64.exe /? >> readme.txt          # 把說明寫入檔案
 ```
 完整指令表見 `features.md`。結束代碼：0 成功、1 執行失敗、2 參數錯誤。
 
@@ -81,4 +83,4 @@ nic-switch /? >> readme.txt          # 把說明寫入檔案
 | 排程列表「下次執行」顯示「未建立」 | 以系統管理員執行後重新「確定修改」 |
 | 排程沒有在時間點執行 | 工作僅在使用者登入時執行；錯過的會在開機或喚醒後補跑；查看 `nic-switch.log` |
 | 無線訊號欄空白 | 只有無線網卡且已連線才顯示 |
-| 終端機輸出夾雜提示字元 | 改用 `nic-switch.com`（輸入 `nic-switch`，不要加 `.exe`） |
+| 終端機輸出夾雜提示字元 | 視窗程式的特性；用 `Start-Process ... -Wait -NoNewWindow` 執行，或把輸出轉向到檔案 |

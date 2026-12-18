@@ -15,7 +15,7 @@ BEGIN
       VALUE "FileVersion", VER_STR
       VALUE "ProductName", "nic-switch"
       VALUE "ProductVersion", VER_STR
-      VALUE "OriginalFilename", "nic-switch.exe"
+      VALUE "OriginalFilename", "nic-switch_x64.exe"
     END
   END
   BLOCK "VarFileInfo"
