@@ -7,6 +7,9 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <objbase.h>
+#include <wbemidl.h>
+#import <msxml6.dll> rename_namespace("X")
 #include <string>
 #include <vector>
 #include <map>
@@ -17,6 +20,9 @@
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "wbemuuid.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #ifndef APP_VER
 #define APP_VER L"dev"
@@ -31,12 +37,12 @@ const UINT WM_TRAY = WM_APP + 1;
 
 struct Prof { wstring name, ip, mask, gw, dns1, dns2; bool dhcp = true; };
 struct Sched { bool en = false; wstring nic; int prof = 0, mode = 0, day = 1, hh = 8, mm = 0; };
-struct Nic { wstring name, desc, type, ip; bool up; };
+struct Nic { wstring name, desc, type, ip, status; };
 
 static Prof g_prof[3];
 static Sched g_s;
 static vector<Nic> g_nics;
-static wstring g_sig, g_ini;
+static wstring g_sig, g_cfg;
 static HWND g_wnd, g_tab, g_list, g_status;
 static HFONT g_font;
 static vector<std::pair<HWND, int>> g_ctl;
@@ -49,12 +55,6 @@ static int g_lastFire = -1;
 static HWND H(int id) { return GetDlgItem(g_wnd, id); }
 static wstring Txt(int id) { wchar_t b[256]; GetWindowTextW(H(id), b, 256); return b; }
 static void SetStatus(const wstring& s) { SetWindowTextW(g_status, s.c_str()); }
-static wstring IniGet(const wchar_t* sec, const wchar_t* key, const wchar_t* def = L"") {
-    wchar_t b[256]; GetPrivateProfileStringW(sec, key, def, b, 256, g_ini.c_str()); return b; }
-static void IniSet(const wchar_t* sec, const wchar_t* key, const wstring& v) {
-    WritePrivateProfileStringW(sec, key, v.c_str(), g_ini.c_str()); }
-static int IniInt(const wchar_t* sec, const wchar_t* key, int d) {
-    return GetPrivateProfileIntW(sec, key, d, g_ini.c_str()); }
 static bool ValidIp(const wstring& s) { in_addr a; return InetPtonW(AF_INET, s.c_str(), &a) == 1; }
 
 static int RunCmd(const wstring& args) {
@@ -68,55 +68,88 @@ static int RunCmd(const wstring& args) {
     return (int)ec;
 }
 
-// ---------- config ----------
+// ---------- config (XML) ----------
+static wstring Esc(const wstring& v) { wstring o; for (wchar_t c : v) { if (c=='&') o+=L"&amp;"; else if (c=='<') o+=L"&lt;"; else if (c=='>') o+=L"&gt;"; else if (c=='"') o+=L"&quot;"; else o+=c; } return o; }
+static wstring Attr(X::IXMLDOMNodePtr n, const wchar_t* a, const wchar_t* def = L"") {
+    if (!n) return def; X::IXMLDOMElementPtr e = n; _variant_t v = e->getAttribute(a);
+    return v.vt == VT_BSTR ? wstring((BSTR)v.bstrVal) : wstring(def); }
+static int AttrI(X::IXMLDOMNodePtr n, const wchar_t* a, int d) { wstring s = Attr(n, a, L""); return s.empty() ? d : _wtoi(s.c_str()); }
 static void LoadCfg() {
+    for (int i = 0; i < 3; i++) g_prof[i].name = L"方案" + std::to_wstring(i + 1), g_prof[i].mask = L"255.255.255.0";
+    X::IXMLDOMDocument2Ptr d; if (FAILED(d.CreateInstance(__uuidof(X::DOMDocument60)))) return;
+    d->async = VARIANT_FALSE; if (d->load(_variant_t(g_cfg.c_str())) != VARIANT_TRUE) return;
     for (int i = 0; i < 3; i++) {
-        wchar_t sec[16]; wsprintfW(sec, L"Profile%d", i + 1);
-        Prof& p = g_prof[i];
-        wchar_t dn[16]; wsprintfW(dn, L"方案%d", i + 1);
-        p.name = IniGet(sec, L"Name", dn); p.dhcp = IniInt(sec, L"Dhcp", 1) != 0;
-        p.ip = IniGet(sec, L"Ip"); p.mask = IniGet(sec, L"Mask", L"255.255.255.0"); p.gw = IniGet(sec, L"Gw");
-        p.dns1 = IniGet(sec, L"Dns1"); p.dns2 = IniGet(sec, L"Dns2");
+        X::IXMLDOMNodePtr n = d->selectSingleNode((L"/Config/Profiles/Profile[@id='" + std::to_wstring(i + 1) + L"']").c_str()); if (!n) continue;
+        Prof& p = g_prof[i]; p.name = Attr(n, L"name", p.name.c_str()); p.dhcp = AttrI(n, L"dhcp", 1) != 0;
+        p.ip = Attr(n, L"ip"); p.mask = Attr(n, L"mask", L"255.255.255.0"); p.gw = Attr(n, L"gateway"); p.dns1 = Attr(n, L"dns1"); p.dns2 = Attr(n, L"dns2");
     }
-    g_s.en = IniInt(L"Schedule", L"Enabled", 0) != 0; g_s.nic = IniGet(L"Schedule", L"Nic");
-    g_s.prof = IniInt(L"Schedule", L"Profile", 0); g_s.mode = IniInt(L"Schedule", L"Mode", 0);
-    g_s.day = IniInt(L"Schedule", L"Day", 1); g_s.hh = IniInt(L"Schedule", L"Hour", 8); g_s.mm = IniInt(L"Schedule", L"Min", 0);
+    X::IXMLDOMNodePtr n = d->selectSingleNode(L"/Config/Schedule");
+    if (n) { g_s.en = AttrI(n, L"enabled", 0) != 0; g_s.nic = Attr(n, L"nic"); g_s.prof = AttrI(n, L"profile", 0); g_s.mode = AttrI(n, L"mode", 0);
+        g_s.day = AttrI(n, L"day", 1); g_s.hh = AttrI(n, L"hour", 8); g_s.mm = AttrI(n, L"minute", 0); }
+    if (g_s.prof < 0 || g_s.prof > 2) g_s.prof = 0;
 }
-static void SaveProf(int i) {
-    wchar_t sec[16]; wsprintfW(sec, L"Profile%d", i + 1); Prof& p = g_prof[i];
-    IniSet(sec, L"Name", p.name); IniSet(sec, L"Dhcp", p.dhcp ? L"1" : L"0"); IniSet(sec, L"Ip", p.ip);
-    IniSet(sec, L"Mask", p.mask); IniSet(sec, L"Gw", p.gw); IniSet(sec, L"Dns1", p.dns1); IniSet(sec, L"Dns2", p.dns2);
-}
-static void SaveSched() {
-    IniSet(L"Schedule", L"Enabled", g_s.en ? L"1" : L"0"); IniSet(L"Schedule", L"Nic", g_s.nic);
-    IniSet(L"Schedule", L"Profile", std::to_wstring(g_s.prof)); IniSet(L"Schedule", L"Mode", std::to_wstring(g_s.mode));
-    IniSet(L"Schedule", L"Day", std::to_wstring(g_s.day)); IniSet(L"Schedule", L"Hour", std::to_wstring(g_s.hh));
-    IniSet(L"Schedule", L"Min", std::to_wstring(g_s.mm));
+static void SaveAll() {
+    wstring x = L"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<Config>\r\n  <Profiles>\r\n";
+    for (int i = 0; i < 3; i++) { Prof& p = g_prof[i];
+        x += L"    <Profile id=\"" + std::to_wstring(i + 1) + L"\" name=\"" + Esc(p.name) + L"\" dhcp=\"" + (p.dhcp ? L"1" : L"0") + L"\" ip=\"" + Esc(p.ip) +
+             L"\" mask=\"" + Esc(p.mask) + L"\" gateway=\"" + Esc(p.gw) + L"\" dns1=\"" + Esc(p.dns1) + L"\" dns2=\"" + Esc(p.dns2) + L"\"/>\r\n"; }
+    x += L"  </Profiles>\r\n  <Schedule enabled=\"" + wstring(g_s.en ? L"1" : L"0") + L"\" nic=\"" + Esc(g_s.nic) + L"\" profile=\"" + std::to_wstring(g_s.prof) +
+         L"\" mode=\"" + std::to_wstring(g_s.mode) + L"\" day=\"" + std::to_wstring(g_s.day) + L"\" hour=\"" + std::to_wstring(g_s.hh) +
+         L"\" minute=\"" + std::to_wstring(g_s.mm) + L"\"/>\r\n</Config>\r\n";
+    int n = WideCharToMultiByte(CP_UTF8, 0, x.c_str(), (int)x.size(), nullptr, 0, nullptr, nullptr); std::string u(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, x.c_str(), (int)x.size(), &u[0], n, nullptr, nullptr);
+    HANDLE f = CreateFileW(g_cfg.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(f, u.data(), (DWORD)u.size(), &w, nullptr); CloseHandle(f); }
 }
 
 // ---------- adapters ----------
-static vector<Nic> EnumNics() {
-    vector<Nic> out; ULONG len = 32768; vector<BYTE> buf;
+static std::map<wstring, wstring> IpMap() {
+    std::map<wstring, wstring> m; ULONG len = 32768; vector<BYTE> buf; ULONG r;
     ULONG fl = GAA_FLAG_INCLUDE_ALL_INTERFACES | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-    ULONG r;
     do { buf.resize(len); r = GetAdaptersAddresses(AF_INET, fl, nullptr, (PIP_ADAPTER_ADDRESSES)buf.data(), &len); } while (r == ERROR_BUFFER_OVERFLOW);
-    if (r != NO_ERROR) return out;
-    for (auto a = (PIP_ADAPTER_ADDRESSES)buf.data(); a; a = a->Next) {
-        if (a->IfType != IF_TYPE_ETHERNET_CSMACD && a->IfType != IF_TYPE_IEEE80211) continue;
-        Nic n; n.name = a->FriendlyName; n.desc = a->Description;
-        n.type = a->IfType == IF_TYPE_IEEE80211 ? L"無線" : L"有線";
-        n.up = a->OperStatus == IfOperStatusUp;
-        for (auto u = a->FirstUnicastAddress; u; u = u->Next) {
-            wchar_t ip[64];
-            if (InetNtopW(AF_INET, &((sockaddr_in*)u->Address.lpSockaddr)->sin_addr, ip, 64)) { n.ip = ip; break; }
+    if (r != NO_ERROR) return m;
+    for (auto a = (PIP_ADAPTER_ADDRESSES)buf.data(); a; a = a->Next)
+        for (auto u = a->FirstUnicastAddress; u; u = u->Next) { wchar_t ip[64];
+            if (InetNtopW(AF_INET, &((sockaddr_in*)u->Address.lpSockaddr)->sin_addr, ip, 64)) { m[a->FriendlyName] = ip; break; } }
+    return m;
+}
+// 與「網路連線」資料夾相同：Win32_NetworkAdapter 中 NetConnectionID 不為空者
+static vector<Nic> EnumNics() {
+    vector<Nic> out; auto ips = IpMap();
+    IWbemLocator* loc = nullptr; IWbemServices* svc = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator, (void**)&loc))) return out;
+    BSTR ns = SysAllocString(L"ROOT\\CIMV2");
+    if (SUCCEEDED(loc->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc))) {
+        CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+        BSTR lang = SysAllocString(L"WQL");
+        BSTR q = SysAllocString(L"SELECT NetConnectionID,Name,NetEnabled,NetConnectionStatus,AdapterTypeId FROM Win32_NetworkAdapter WHERE NetConnectionID IS NOT NULL");
+        IEnumWbemClassObject* e = nullptr;
+        if (SUCCEEDED(svc->ExecQuery(lang, q, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &e))) {
+            IWbemClassObject* o; ULONG n;
+            while (e->Next(WBEM_INFINITE, 1, &o, &n) == S_OK && n) {
+                VARIANT a, b, c, d, f; VariantInit(&a); VariantInit(&b); VariantInit(&c); VariantInit(&d); VariantInit(&f);
+                o->Get(L"NetConnectionID", 0, &a, nullptr, nullptr); o->Get(L"Name", 0, &b, nullptr, nullptr);
+                o->Get(L"NetEnabled", 0, &c, nullptr, nullptr); o->Get(L"NetConnectionStatus", 0, &d, nullptr, nullptr);
+                o->Get(L"AdapterTypeId", 0, &f, nullptr, nullptr);
+                Nic nic; nic.name = a.vt == VT_BSTR ? a.bstrVal : L""; nic.desc = b.vt == VT_BSTR ? b.bstrVal : L"";
+                bool wl = (f.vt == VT_I4 && f.lVal == 9) || nic.desc.find(L"Wireless") != wstring::npos || nic.desc.find(L"Wi-Fi") != wstring::npos || nic.desc.find(L"802.11") != wstring::npos;
+                nic.type = wl ? L"無線" : L"有線";
+                int st = d.vt == VT_I4 ? d.lVal : -1;
+                if (c.vt == VT_BOOL && c.boolVal == VARIANT_FALSE) nic.status = L"已停用";
+                else if (st == 2) nic.status = L"已連線"; else if (st == 7) nic.status = L"網路纜線已拔除"; else nic.status = L"未連線";
+                auto it = ips.find(nic.name); if (it != ips.end() && nic.status != L"已停用") nic.ip = it->second;
+                VariantClear(&a); VariantClear(&b); VariantClear(&c); VariantClear(&d); VariantClear(&f); o->Release();
+                if (!nic.name.empty()) out.push_back(nic);
+            }
+            e->Release();
         }
-        out.push_back(n);
+        SysFreeString(lang); SysFreeString(q); svc->Release();
     }
-    return out;
+    SysFreeString(ns); loc->Release(); return out;
 }
 static void RefreshNics(bool force) {
     auto v = EnumNics(); wstring sig;
-    for (auto& n : v) sig += n.name + (n.up ? L"|1|" : L"|0|") + n.ip + L";";
+    for (auto& n : v) sig += n.name + L"|" + n.status + L"|" + n.ip + L";";
     if (!force && sig == g_sig) return;
     g_sig = sig; g_nics = v;
     int sel = ListView_GetNextItem(g_list, -1, LVNI_SELECTED);
@@ -128,7 +161,7 @@ static void RefreshNics(bool force) {
         LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = i; it.pszText = (LPWSTR)n.name.c_str();
         ListView_InsertItem(g_list, &it);
         ListView_SetItemText(g_list, i, 1, (LPWSTR)n.type.c_str());
-        ListView_SetItemText(g_list, i, 2, (LPWSTR)(n.up ? L"已連線" : L"未連線/已停用"));
+        ListView_SetItemText(g_list, i, 2, (LPWSTR)n.status.c_str());
         ListView_SetItemText(g_list, i, 3, (LPWSTR)n.ip.c_str());
         ListView_SetItemText(g_list, i, 4, (LPWSTR)n.desc.c_str());
         SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)n.name.c_str());
@@ -317,7 +350,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (q.name.empty()) q.name = p.name;
             if (!q.dhcp && (!ValidIp(q.ip) || !ValidIp(q.mask) || (!q.gw.empty() && !ValidIp(q.gw)) ||
                 (!q.dns1.empty() && !ValidIp(q.dns1)) || (!q.dns2.empty() && !ValidIp(q.dns2)))) { SetStatus(L"IP 格式錯誤，未儲存"); break; }
-            p = q; SaveProf(i); RefreshProfCombos(); SetStatus(L"方案已儲存"); break; }
+            p = q; SaveAll(); RefreshProfCombos(); SetStatus(L"方案已儲存"); break; }
         case ID_S_MODE: if (ev == CBN_SELCHANGE) EnableWindow(H(ID_S_DAY), SendMessageW(H(ID_S_MODE), CB_GETCURSEL, 0, 0) == 1); break;
         case ID_S_SAVE: {
             int hh = _wtoi(Txt(ID_S_HH).c_str()), mm = _wtoi(Txt(ID_S_MM).c_str());
@@ -326,7 +359,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g_s.prof = std::max(0, (int)SendMessageW(H(ID_S_PROF), CB_GETCURSEL, 0, 0));
             g_s.mode = std::max(0, (int)SendMessageW(H(ID_S_MODE), CB_GETCURSEL, 0, 0));
             g_s.day = std::max(0, (int)SendMessageW(H(ID_S_DAY), CB_GETCURSEL, 0, 0)); g_s.hh = hh; g_s.mm = mm;
-            SaveSched(); SetStatus(g_s.en ? L"排程已啟用" : L"排程已儲存（未啟用）"); break; }
+            SaveAll(); SetStatus(g_s.en ? L"排程已啟用" : L"排程已儲存（未啟用）"); break; }
         case ID_O_AUTO: if (ev == BN_CLICKED) AutoSet(SendMessageW(H(ID_O_AUTO), BM_GETCHECK, 0, 0) == BST_CHECKED); break;
         case ID_TRAY_SHOW: FromTray(); break;
         case ID_TRAY_EXIT: DestroyWindow(h); break;
@@ -358,9 +391,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     CheckEnv();
     INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES }; InitCommonControlsEx(&ic);
-    wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); g_ini = p; g_ini = g_ini.substr(0, g_ini.find_last_of(L'\\')) + L"\\nic-switch.ini";
+    wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); g_cfg = p; g_cfg = g_cfg.substr(0, g_cfg.find_last_of(L'\\')) + L"\\nic-switch.xml";
     LoadCfg();
     g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"NicSwitch";

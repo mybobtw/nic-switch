@@ -3,5 +3,5 @@
 - 網路方案：3 組（名稱、DHCP 或固定 IP/遮罩/閘道/DNS）。
 - 排程：每日或每週指定時間，將方案套用到指定網卡。啟用時關閉視窗會縮到系統匣。
 - 選項：開機自動啟動（`--tray` 隱藏啟動）。
-- 設定檔：exe 同資料夾 `nic-switch.ini`。
+- 設定檔：exe 同資料夾 `nic-switch.xml`。
 - 實作：以 `netsh` 變更設定，`GetAdaptersAddresses` 列舉網卡。
