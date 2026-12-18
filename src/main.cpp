@@ -123,13 +123,13 @@ static std::map<wstring, Info> IpMap() {
         for (auto u = a->FirstUnicastAddress; u; u = u->Next) {
             wstring ip = SaStr(u->Address); if (ip.empty()) continue; if (in.ip.empty()) in.ip = ip;
             ULONG mk = u->OnLinkPrefixLength ? htonl(0xFFFFFFFFu << (32 - u->OnLinkPrefixLength)) : 0; wchar_t ms[32]; InetNtopW(AF_INET, &mk, ms, 32);
-            d += L"IPv4 位址：" + ip + L"　子網路遮罩：" + ms + L"\r\n";
+            d += L"IPv4 位址：" + ip + L"\r\n子網路遮罩：" + ms + L"\r\n";
         }
         d += L"預設閘道："; for (auto g = a->FirstGatewayAddress; g; g = g->Next) d += SaStr(g->Address) + L" "; d += L"\r\n";
         d += L"DNS 伺服器："; for (auto s2 = a->FirstDnsServerAddress; s2; s2 = s2->Next) d += SaStr(s2->Address) + L" "; d += L"\r\n";
         d += L"DNS 尾碼：" + wstring(a->DnsSuffix ? a->DnsSuffix : L"") + L"\r\n";
         if (a->TransmitLinkSpeed && a->TransmitLinkSpeed != (ULONG64)-1) d += L"連線速度：" + std::to_wstring(a->TransmitLinkSpeed / 1000000) + L" Mbps\r\n";
-        d += L"MTU：" + std::to_wstring(a->Mtu) + L"　介面索引：" + std::to_wstring(a->IfIndex);
+        d += L"MTU：" + std::to_wstring(a->Mtu) + L"\r\n介面索引：" + std::to_wstring(a->IfIndex);
         in.detail = d; m[a->FriendlyName] = in;
     }
     return m;
@@ -184,7 +184,17 @@ static void SortNics() {
 }
 static void ShowDetail() {
     int s = ListView_GetNextItem(g_list, -1, LVNI_SELECTED);
-    SetWindowTextW(H(ID_DETAIL), (s >= 0 && s < (int)g_nics.size()) ? g_nics[s].detail.c_str() : L"（點選上方網卡以查看網路參數）");
+    HWND dl = H(ID_DETAIL); ListView_DeleteAllItems(dl);
+    wstring d = (s >= 0 && s < (int)g_nics.size()) ? g_nics[s].detail : L"（點選上方網卡以查看網路參數）";
+    int row = 0; size_t pos = 0;
+    while (pos <= d.size()) {
+        size_t e = d.find(L"\r\n", pos); if (e == wstring::npos) e = d.size();
+        wstring ln = d.substr(pos, e - pos); pos = e + 2;
+        if (ln.empty()) continue;
+        size_t c = ln.find(L'：'); wstring k = c == wstring::npos ? L"" : ln.substr(0, c), v = c == wstring::npos ? ln : ln.substr(c + 1);
+        LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = row; it.pszText = (LPWSTR)k.c_str(); ListView_InsertItem(dl, &it);
+        ListView_SetItemText(dl, row, 1, (LPWSTR)v.c_str()); row++;
+    }
 }
 static void Repopulate(const wstring& keep) {
     ListView_DeleteAllItems(g_list); int selIdx = -1;
@@ -304,7 +314,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Btn(0, L"停用網卡", 605, 260, 110, ID_BTN_DISABLE, RGB(196,43,28));
         Btn(0, L"重新整理", 20, 300, 110, ID_BTN_REFRESH, RGB(96,96,96));
         Lbl(0, L"網卡參數：", 150, 302, 100);
-        Mk(0, L"EDIT", L"", WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 20, 342, 720, 178, ID_DETAIL);
+        { HWND dl = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 342, 720, 178, ID_DETAIL);
+          ListView_SetExtendedListViewStyle(dl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+          LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 140; ListView_InsertColumn(dl, 0, &c);
+          c.pszText = (LPWSTR)L"內容"; c.cx = 560; ListView_InsertColumn(dl, 1, &c); }
         // page 1
         Lbl(1, L"選擇方案：", 40, 60); Cmb(1, 170, 60, 220, ID_P_SEL);
         Lbl(1, L"方案名稱：", 40, 96); Edt(1, 170, 96, 220, ID_P_NAME);
@@ -347,6 +360,17 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0; }
     case WM_NOTIFY: {
         NMHDR* nh = (NMHDR*)l;
+        if (nh->idFrom == ID_LIST && nh->code == NM_CUSTOMDRAW) {
+            auto cd = (NMLVCUSTOMDRAW*)l;
+            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
+            if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->iSubItem == 2 && cd->nmcd.dwItemSpec < g_nics.size()) {
+                const wstring& st = g_nics[cd->nmcd.dwItemSpec].status;
+                cd->clrText = st == L"已連線" ? RGB(0,140,40) : st == L"未連線" ? RGB(215,110,0) : RGB(200,30,30);
+                return CDRF_NEWFONT;
+            }
+            return CDRF_DODEFAULT;
+        }
         if (nh->idFrom == ID_TAB && nh->code == TCN_SELCHANGE) ShowPage(TabCtrl_GetCurSel(g_tab));
         else if (nh->idFrom == ID_LIST && nh->code == LVN_COLUMNCLICK) {
             int c = ((NMLISTVIEW*)l)->iSubItem; if (c == g_sortCol) g_sortAsc = !g_sortAsc; else { g_sortCol = c; g_sortAsc = true; }
