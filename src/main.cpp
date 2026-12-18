@@ -385,6 +385,16 @@ static void ShowDetail() {
         ListView_SetItemText(dl, row, 1, (LPWSTR)v.c_str()); row++;
     }
 }
+// 各欄寬依內容自動調整（至少容納標題）；下載／上傳每秒變動，用固定寬度避免跳動
+static void AutoCols() {
+    HDC sdc = GetDC(nullptr); double k = GetDeviceCaps(sdc, LOGPIXELSX) / 96.0; ReleaseDC(nullptr, sdc);
+    for (int i = 0; i < 8; i++) {
+        ListView_SetColumnWidth(g_list, i, LVSCW_AUTOSIZE); int wc = ListView_GetColumnWidth(g_list, i);
+        ListView_SetColumnWidth(g_list, i, LVSCW_AUTOSIZE_USEHEADER); int wh = ListView_GetColumnWidth(g_list, i);
+        int w = std::max(wc, wh) + (int)(8 * k); if (i == 5 || i == 6) w = std::max(w, (int)(110 * k));
+        ListView_SetColumnWidth(g_list, i, w);
+    }
+}
 static void Repopulate(const wstring& keep) {
     ListView_DeleteAllItems(g_list); int selIdx = -1;
     HWND cb = H(ID_S_NIC); wstring cur = Txt(ID_S_NIC);
@@ -406,7 +416,7 @@ static void Repopulate(const wstring& keep) {
     int idx = (int)SendMessageW(cb, CB_FINDSTRINGEXACT, -1, (LPARAM)cur.c_str());
     SendMessageW(cb, CB_SETCURSEL, idx >= 0 ? idx : (g_nics.empty() ? -1 : 0), 0);
     if (selIdx >= 0) ListView_SetItemState(g_list, selIdx, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-    ShowDetail();
+    AutoCols(); ShowDetail();
 }
 static void RefreshNics(bool force) {
     auto v = EnumNics(); wstring sig;
