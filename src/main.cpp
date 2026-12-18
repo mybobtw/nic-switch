@@ -465,7 +465,8 @@ static bool g_cliCon = false;   // CLI 輸出至主控台（非導向）
 static void Out(const wstring& t) {
     static HANDLE o = INVALID_HANDLE_VALUE; static bool con = false, init = false;
     if (!init) {
-        init = true; AttachConsole(ATTACH_PARENT_PROCESS); HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m;
+        init = true; HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m;   // 先取得標準輸出（AttachConsole 可能改寫標準代碼）
+        AttachConsole(ATTACH_PARENT_PROCESS);
         if (h && h != INVALID_HANDLE_VALUE && !GetConsoleMode(h, &m)) { o = h; con = false; }   // 已導向檔案／管線
         else { o = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr); con = true; g_cliCon = o != INVALID_HANDLE_VALUE;
 #ifndef NIC_CONSOLE

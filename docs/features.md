@@ -77,7 +77,7 @@ Windows 網卡管理小工具。Win32 GUI + 命令列，MSVC x64 編譯。變更
 - `nic-switch.exe`：GUI 版（視窗、系統匣、工作排程器、開機啟動都用它）。
 - `nic-switch.com`：主控台版，內容與 exe 相同、只負責 CLI。在終端機輸入 `nic-switch`（不加副檔名）時，Windows 依 PATHEXT 會優先執行 `.com`，所以 cmd／PowerShell 會等它結束、可取得結束代碼，且 `nic-switch /?` 與 `--help` 會**逐頁顯示**（空白鍵或 Enter 下一頁，Q 或 Esc 結束；導向到檔案或管線時一次輸出全部）。
 - `nic-switch.com` 不加參數或加 `--tray` 時，會轉而開啟 GUI 版 exe。
-- 若直接執行 `nic-switch.exe <指令>`，也能用，但 cmd 不會等它結束，輸出結束後會自動補送一次 Enter 讓提示字元重繪，且不分頁。
+- 若直接執行 `nic-switch.exe <指令>`，也能用，且支援轉向，例如 `nic-switch.exe /? >> readme.txt`（UTF-8 文字，`>` 覆寫、`>>` 附加，也可用管線）。但 cmd 不會等它結束，檔案會在程式跑完後才完整；互動模式下輸出結束會自動補送一次 Enter 讓提示字元重繪，且不分頁。
 
 ### 網卡
 | 指令 | 說明 |
