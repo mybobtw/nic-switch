@@ -143,21 +143,23 @@ static vector<Nic> EnumNics() {
     if (SUCCEEDED(loc->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc))) {
         CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
         BSTR lang = SysAllocString(L"WQL");
-        BSTR q = SysAllocString(L"SELECT NetConnectionID,Name,NetEnabled,NetConnectionStatus,AdapterTypeId FROM Win32_NetworkAdapter WHERE NetConnectionID IS NOT NULL");
+        BSTR q = SysAllocString(L"SELECT NetConnectionID,Name,ConfigManagerErrorCode,NetConnectionStatus,AdapterTypeId FROM Win32_NetworkAdapter WHERE NetConnectionID IS NOT NULL");
         IEnumWbemClassObject* e = nullptr;
         if (SUCCEEDED(svc->ExecQuery(lang, q, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &e))) {
             IWbemClassObject* o; ULONG n;
             while (e->Next(WBEM_INFINITE, 1, &o, &n) == S_OK && n) {
                 VARIANT a, b, c, d, f; VariantInit(&a); VariantInit(&b); VariantInit(&c); VariantInit(&d); VariantInit(&f);
                 o->Get(L"NetConnectionID", 0, &a, nullptr, nullptr); o->Get(L"Name", 0, &b, nullptr, nullptr);
-                o->Get(L"NetEnabled", 0, &c, nullptr, nullptr); o->Get(L"NetConnectionStatus", 0, &d, nullptr, nullptr);
+                o->Get(L"ConfigManagerErrorCode", 0, &c, nullptr, nullptr); o->Get(L"NetConnectionStatus", 0, &d, nullptr, nullptr);
                 o->Get(L"AdapterTypeId", 0, &f, nullptr, nullptr);
                 Nic nic; nic.name = a.vt == VT_BSTR ? a.bstrVal : L""; nic.desc = b.vt == VT_BSTR ? b.bstrVal : L"";
                 bool wl = (f.vt == VT_I4 && f.lVal == 9) || nic.desc.find(L"Wireless") != wstring::npos || nic.desc.find(L"Wi-Fi") != wstring::npos || nic.desc.find(L"802.11") != wstring::npos;
                 nic.type = wl ? L"無線" : L"有線";
                 int st = d.vt == VT_I4 ? d.lVal : -1;
-                if (c.vt == VT_BOOL && c.boolVal == VARIANT_FALSE) nic.status = L"已停用";
-                else if (st == 2) nic.status = L"已連線"; else if (st == 7) nic.status = L"網路纜線已拔除"; else nic.status = L"未連線";
+                if (c.vt == VT_I4 && c.lVal == 22) nic.status = L"已停用";   // CM_PROB_DISABLED
+                else if (st == 2) nic.status = L"已連線";
+                else if (st == 7) nic.status = L"已啟用，未連線（網路纜線已拔除）";
+                else nic.status = L"已啟用，未連線";
                 auto it = ips.find(nic.name);
                 if (it != ips.end()) { nic.detail = it->second.detail; if (nic.status != L"已停用") nic.ip = it->second.ip; }
                 else nic.detail = L"說明：" + nic.desc + L"\r\n（無網路參數資料）";
@@ -295,7 +297,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // page 0
         g_list = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 200, ID_LIST);
         ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"IPv4", L"說明" }; int cw[] = { 130, 60, 120, 120, 280 };
+        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"IPv4", L"說明" }; int cw[] = { 130, 60, 210, 110, 220 };
         for (int i = 0; i < 5; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_list, i, &c); }
         Lbl(0, L"套用方案：", 20, 262, 90); Cmb(0, 115, 262, 200, ID_APPLYSEL);
         Btn(0, L"套用到選取網卡", 325, 260, 150, ID_BTN_APPLY, RGB(0,120,215));
