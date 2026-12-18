@@ -56,7 +56,7 @@ static HWND g_wnd, g_tab, g_list, g_status;
 static HFONT g_font;
 static vector<std::pair<HWND, int>> g_ctl;
 static std::map<int, COLORREF> g_btnClr;
-static const COLORREF g_tabClr[4] = { RGB(0,120,215), RGB(16,137,62), RGB(202,80,16), RGB(136,23,152) };
+static const COLORREF g_tabClr[5] = { RGB(0,120,215), RGB(16,137,62), RGB(202,80,16), RGB(136,23,152), RGB(0,130,153) };
 static NOTIFYICONDATAW g_nid;
 static int g_lastFire = -1;
 
@@ -349,8 +349,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CREATE: {
         g_wnd = h;
         g_tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TCS_OWNERDRAWFIXED, 10, 10, 740, 520, h, (HMENU)ID_TAB, nullptr, nullptr);
-        const wchar_t* tn[] = { L"網卡管理", L"網路方案", L"排程", L"選項" };
-        for (int i = 0; i < 4; i++) { TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = (LPWSTR)tn[i]; TabCtrl_InsertItem(g_tab, i, &ti); }
+        const wchar_t* tn[] = { L"網卡管理", L"網路方案", L"排程", L"選項", L"說明" };
+        for (int i = 0; i < 5; i++) { TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = (LPWSTR)tn[i]; TabCtrl_InsertItem(g_tab, i, &ti); }
         // page 0
         g_list = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 200, ID_LIST);
         ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
@@ -390,6 +390,24 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Lbl(3, (L"版本：" + wstring(APP_VER)).c_str(), 40, 110, 400);
         { HWND lg = Mk(3, L"STATIC", L"", SS_ICON, 40, 150, 128, 128, 0);
           SendMessageW(lg, STM_SETICON, (WPARAM)(HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 128, 128, 0), 0); }
+        Mk(4, L"EDIT", L"狀態欄（顏色）\r\n"
+            L"  已連線（綠）：網卡已啟用且已連上網路。\r\n"
+            L"  未連線（橘）：網卡已啟用，但沒有連上網路（網路線拔除、未連上 Wi-Fi 等）。\r\n"
+            L"  已停用（紅）：網卡在 Windows 被停用，可按「啟用網卡」恢復。\r\n\r\n"
+            L"無線網卡與訊號欄\r\n"
+            L"  只有「無線」網卡且「已連線」時，才會顯示訊號；其他情況此欄為空白。\r\n"
+            L"  訊號以三角符號與文字表示，括號內為 Windows 回報的訊號品質百分比（0–100）：\r\n"
+            L"    ▲▲▲ 優（綠）：70% 以上\r\n"
+            L"    ▲▲△ 良（橘）：40%–69%\r\n"
+            L"    ▲△△ 劣（紅）：低於 40%\r\n"
+            L"  選取無線網卡後，下方「網卡參數」會另外顯示 Wi-Fi 網路 (SSID) 與訊號強度。\r\n"
+            L"  點「訊號」欄標題可依強度排序。\r\n"
+            L"  訊號每 3 秒隨清單自動更新。\r\n\r\n"
+            L"網卡清單\r\n"
+            L"  與 Windows「網路連線」資料夾一致；插拔網卡會自動更新。\r\n"
+            L"  點欄位標題可排序，再點一次切換遞增／遞減。\r\n\r\n"
+            L"設定檔：與 exe 同資料夾的 nic-switch.xml。",
+            WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 20, 50, 720, 460, 0);
         g_status = Mk(-1, L"STATIC", L"就緒", SS_LEFT | WS_VISIBLE, 10, 536, 740, 24, ID_STATUS);
         AddItems(ID_S_MODE, { L"每日", L"每週" });
         AddItems(ID_S_DAY, { L"週日", L"週一", L"週二", L"週三", L"週四", L"週五", L"週六" });
@@ -454,7 +472,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto d = (DRAWITEMSTRUCT*)l;
         if (d->CtlType == ODT_TAB) {
             wchar_t t[32]; TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = t; ti.cchTextMax = 32; TabCtrl_GetItem(g_tab, d->itemID, &ti);
-            COLORREF c = g_tabClr[d->itemID % 4]; bool sel = (d->itemState & ODS_SELECTED) != 0;
+            COLORREF c = g_tabClr[d->itemID % 5]; bool sel = (d->itemState & ODS_SELECTED) != 0;
             if (!sel) c = RGB((GetRValue(c) + 255 * 2) / 3, (GetGValue(c) + 255 * 2) / 3, (GetBValue(c) + 255 * 2) / 3);
             HBRUSH b = CreateSolidBrush(c); FillRect(d->hDC, &d->rcItem, b); DeleteObject(b);
             SetBkMode(d->hDC, TRANSPARENT); SetTextColor(d->hDC, sel ? RGB(255,255,255) : RGB(30,30,30));
