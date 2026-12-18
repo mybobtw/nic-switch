@@ -6,6 +6,7 @@ Windows 網卡管理小工具：查看與管理有線／無線網卡，一鍵套
 
 ## 功能
 
+- **流量指示器**：清單即時顯示每張網卡的下載／上傳速度與長條，系統匣圖示提示顯示總速度。
 - **連接 Wi-Fi**：雙擊無線網卡，掃描附近網路並連線（已儲存的網路直接連線；新的開放／WPA2-個人網路輸入密碼）。
 - **網卡管理**：清單與 Windows「網路連線」一致；狀態以顏色區分（已連線／未連線／已停用）；無線網卡顯示訊號強度（優／良／劣）；可啟用、停用；插拔網卡自動更新。
 - **網路方案**：可自訂組數（預設 5 組，最多 20 組），每組可設 DHCP 或固定 IP、遮罩、閘道、DNS，並套用到任一網卡。
@@ -32,6 +33,7 @@ Windows 網卡管理小工具：查看與管理有線／無線網卡，一鍵套
 .\nic-switch_x64.exe list                                   # 列出網卡
 .\nic-switch_x64.exe apply --nic "乙太網路" --profile 2     # 套用方案
 .\nic-switch_x64.exe wifi-list --nic Wi-Fi                 # 掃描 Wi-Fi
+.\nic-switch_x64.exe traffic                               # 取樣 1 秒，看各網卡速度
 .\nic-switch_x64.exe schedule-add --action disable --nic "乙太網路 2" --mode weekly --day fri --time 22:30
 .\nic-switch_x64.exe /? >> readme.txt                       # 說明寫入檔案
 ```

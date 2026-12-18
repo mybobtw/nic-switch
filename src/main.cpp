@@ -15,6 +15,7 @@
 #include <vector>
 #include <map>
 #include <algorithm>
+#include <cmath>
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "comctl32.lib")
@@ -35,7 +36,7 @@ using std::wstring; using std::vector;
 enum { ID_TAB = 100, ID_LIST, ID_DETAIL, ID_HELP, ID_APPLYSEL, ID_BTN_APPLY, ID_BTN_ENABLE, ID_BTN_DISABLE, ID_BTN_REFRESH,
        ID_P_SEL, ID_P_NAME, ID_P_DHCP, ID_P_IP, ID_P_MASK, ID_P_GW, ID_P_DNS1, ID_P_DNS2, ID_P_SAVE, ID_P_ADD, ID_P_DEL,
        ID_S_LIST, ID_S_ACT, ID_S_EN, ID_S_NIC, ID_S_PROF, ID_S_MODE, ID_S_DAY, ID_S_HH, ID_S_MM, ID_S_ADD, ID_S_UPD, ID_S_DEL,
-       ID_O_AUTO, ID_STATUS, ID_TM_POLL = 900, ID_TM_SCHED, ID_TRAY_SHOW = 950, ID_TRAY_EXIT };
+       ID_O_AUTO, ID_STATUS, ID_TM_POLL = 900, ID_TM_SCHED, ID_TM_TRAF, ID_TRAY_SHOW = 950, ID_TRAY_EXIT };
 const UINT WM_TRAY = WM_APP + 1;
 
 struct Prof { wstring name, ip, mask, gw, dns1, dns2; bool dhcp = true; };
@@ -292,6 +293,35 @@ static vector<Nic> EnumNics() {
     }
     SysFreeString(ns); loc->Release(); return out;
 }
+// ---------- 網路流量（GetIfEntry2 位元組計數器，每秒取樣） ----------
+struct Traf { ULONG64 rx = 0, tx = 0; DWORD tick = 0; double down = 0, up = 0; bool has = false; };
+static std::map<wstring, Traf> g_traf;
+static bool IfOctets(const wstring& guid, ULONG64& rx, ULONG64& tx) {
+    GUID g; NET_LUID lu; if (CLSIDFromString(guid.c_str(), &g) != S_OK || ConvertInterfaceGuidToLuid(&g, &lu) != NO_ERROR) return false;
+    MIB_IF_ROW2 r{}; r.InterfaceLuid = lu; if (GetIfEntry2(&r) != NO_ERROR) return false; rx = r.InOctets; tx = r.OutOctets; return true;
+}
+static wstring FmtRate(double b) {
+    wchar_t t[40]; if (b < 1024) swprintf_s(t, L"%.0f B/s", b); else if (b < 1048576) swprintf_s(t, L"%.1f KB/s", b / 1024); else swprintf_s(t, L"%.2f MB/s", b / 1048576);
+    return t;
+}
+static const Traf* TrafOf(const Nic& n) { auto it = g_traf.find(n.guid); return (it != g_traf.end() && it->second.has && n.status == L"已連線") ? &it->second : nullptr; }
+static void TrafSample() {
+    double sd = 0, su = 0;
+    for (int i = 0; i < (int)g_nics.size(); i++) {
+        Nic& n = g_nics[i]; ULONG64 rx, tx; Traf& t = g_traf[n.guid];
+        if (n.guid.empty() || n.status == L"已停用" || !IfOctets(n.guid, rx, tx)) { t.has = false; }
+        else {
+            DWORD now = GetTickCount();
+            if (t.has && now > t.tick && rx >= t.rx && tx >= t.tx) { double dt = (now - t.tick) / 1000.0; t.down = (rx - t.rx) / dt; t.up = (tx - t.tx) / dt; } else { t.down = t.up = 0; }
+            t.rx = rx; t.tx = tx; t.tick = now; t.has = true;
+        }
+        const Traf* tp = TrafOf(n); wstring d = tp ? FmtRate(tp->down) : L"", u = tp ? FmtRate(tp->up) : L"";
+        ListView_SetItemText(g_list, i, 5, (LPWSTR)d.c_str()); ListView_SetItemText(g_list, i, 6, (LPWSTR)u.c_str());
+        if (tp) { sd += tp->down; su += tp->up; }
+    }
+    wstring tip = L"Nic Switch  下載 " + FmtRate(sd) + L"  上傳 " + FmtRate(su);
+    if (tip != g_nid.szTip) { wcsncpy_s(g_nid.szTip, tip.c_str(), _TRUNCATE); g_nid.uFlags |= NIF_TIP; Shell_NotifyIconW(NIM_MODIFY, &g_nid); }
+}
 static ULONG IpNum(const wstring& s) { in_addr a; return InetPtonW(AF_INET, s.c_str(), &a) == 1 ? ntohl(a.s_addr) : 0; }
 static void SortNics() {
     if (g_sortCol < 0) return;
@@ -300,6 +330,7 @@ static void SortNics() {
         switch (g_sortCol) { case 0: c = _wcsicmp(a.name.c_str(), b.name.c_str()); break; case 1: c = a.type.compare(b.type); break;
             case 2: c = a.status.compare(b.status); break; case 3: c = a.sigPct < b.sigPct ? -1 : a.sigPct > b.sigPct; break;
             case 4: { ULONG x = IpNum(a.ip), y = IpNum(b.ip); c = x < y ? -1 : x > y; break; }
+            case 5: case 6: { const Traf* x = TrafOf(a); const Traf* y = TrafOf(b); double u = x ? (g_sortCol == 5 ? x->down : x->up) : -1, v = y ? (g_sortCol == 5 ? y->down : y->up) : -1; c = u < v ? -1 : u > v; break; }
             default: c = _wcsicmp(a.desc.c_str(), b.desc.c_str()); }
         return g_sortAsc ? c < 0 : c > 0; });
 }
@@ -329,7 +360,9 @@ static void Repopulate(const wstring& keep) {
         ListView_SetItemText(g_list, i, 2, (LPWSTR)n.status.c_str());
         ListView_SetItemText(g_list, i, 3, (LPWSTR)n.signal.c_str());
         ListView_SetItemText(g_list, i, 4, (LPWSTR)n.ip.c_str());
-        ListView_SetItemText(g_list, i, 5, (LPWSTR)n.desc.c_str());
+        { const Traf* tp = TrafOf(n); wstring d = tp ? FmtRate(tp->down) : L"", u = tp ? FmtRate(tp->up) : L"";
+          ListView_SetItemText(g_list, i, 5, (LPWSTR)d.c_str()); ListView_SetItemText(g_list, i, 6, (LPWSTR)u.c_str()); }
+        ListView_SetItemText(g_list, i, 7, (LPWSTR)n.desc.c_str());
         SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)n.name.c_str());
         if (n.name == keep) selIdx = i;
     }
@@ -561,6 +594,10 @@ static const wchar_t* kHelp[] = {
     L"  apply --nic <name> --profile <id|name>",
     L"      Apply a network profile to an adapter.",
     L"",
+    L"TRAFFIC",
+    L"  traffic [--nic <name>] [--json]",
+    L"      Sample 1 second; print download/upload speed and total bytes per adapter.",
+    L"",
     L"WI-FI (wireless adapters only)",
     L"  wifi-list --nic <name> [--no-scan] [--json]",
     L"      Scan and list nearby networks (SSID, signal, security, state).",
@@ -778,6 +815,20 @@ static int RunCli(const vector<wstring>& a) {
         }
         return 0;
     }
+    if (cmd == L"traffic") {
+        for (auto& n : nics) { g_traf[n.guid] = Traf(); }
+        vector<const Nic*> sl; for (auto& n : nics) if (n.status != L"已停用" && !n.guid.empty() && (!Has(c, L"--nic") || _wcsicmp(n.name.c_str(), Val(c, L"--nic").c_str()) == 0)) sl.push_back(&n);
+        if (sl.empty()) { Out(L"找不到可取樣的網卡\r\n"); return 1; }
+        vector<ULONG64> r0(sl.size()), t0(sl.size()); vector<bool> ok(sl.size()); DWORD s0 = GetTickCount();
+        for (size_t i = 0; i < sl.size(); i++) ok[i] = IfOctets(sl[i]->guid, r0[i], t0[i]);
+        Sleep(1000); double dt = (GetTickCount() - s0) / 1000.0; wstring o = json ? L"[" : L"名稱\t下載\t上傳\t累計接收(Bytes)\t累計傳送(Bytes)\r\n"; bool first = true;
+        for (size_t i = 0; i < sl.size(); i++) { ULONG64 r1, t1; if (!ok[i] || !IfOctets(sl[i]->guid, r1, t1)) continue;
+            double d = r1 >= r0[i] ? (r1 - r0[i]) / dt : 0, u = t1 >= t0[i] ? (t1 - t0[i]) / dt : 0;
+            if (json) { wchar_t b[160]; swprintf_s(b, L"\",\"down_bps\":%.0f,\"up_bps\":%.0f,\"rx_bytes\":%llu,\"tx_bytes\":%llu}", d, u, r1, t1); o += wstring(first ? L"" : L",") + L"\r\n  {\"name\":\"" + JEsc(sl[i]->name) + b; }
+            else { o += sl[i]->name + L"\t" + FmtRate(d) + L"\t" + FmtRate(u) + L"\t" + std::to_wstring(r1) + L"\t" + std::to_wstring(t1) + L"\r\n"; }
+            first = false; }
+        Out(json ? o + L"\r\n]\r\n" : o); return 0;
+    }
     if (cmd != L"wifi-list" && cmd != L"wifi-connect" && cmd != L"wifi-disconnect" && cmd != L"show" && cmd != L"enable" && cmd != L"disable" && cmd != L"apply") { Out(L"未知指令：" + a[0] + L"\r\n"); CliHelp(); return 2; }
     if (!Has(c, L"--nic")) { Out(L"缺少 --nic <名稱>\r\n"); return 2; }
     wstring nicArg = Val(c, L"--nic"), nic; const Nic* sel = nullptr;
@@ -926,8 +977,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // page 0
         g_list = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 200, ID_LIST);
         ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"訊號", L"IPv4", L"說明" }; int cw[] = { 120, 55, 75, 130, 105, 235 };
-        for (int i = 0; i < 6; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_list, i, &c); }
+        const wchar_t* cn[] = { L"名稱", L"類型", L"狀態", L"訊號", L"IPv4", L"下載", L"上傳", L"說明" }; int cw[] = { 110, 50, 70, 125, 100, 95, 95, 170 };
+        for (int i = 0; i < 8; i++) { LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)cn[i]; c.cx = cw[i]; ListView_InsertColumn(g_list, i, &c); }
         Lbl(0, L"套用方案：", 20, 262, 90); Cmb(0, 115, 262, 200, ID_APPLYSEL);
         Btn(0, L"套用方案", 325, 260, 150, ID_BTN_APPLY, RGB(0,120,215));
         Btn(0, L"啟用網卡", 485, 260, 110, ID_BTN_ENABLE, RGB(16,137,62));
@@ -1008,7 +1059,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_nid = { sizeof g_nid }; g_nid.hWnd = h; g_nid.uID = 1; g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         g_nid.uCallbackMessage = WM_TRAY; g_nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)); wcscpy_s(g_nid.szTip, L"Nic Switch");
         Shell_NotifyIconW(NIM_ADD, &g_nid);
-        SetTimer(h, ID_TM_POLL, 3000, nullptr);
+        SetTimer(h, ID_TM_POLL, 3000, nullptr); SetTimer(h, ID_TM_TRAF, 1000, nullptr);
         return 0; }
     case WM_NOTIFY: {
         NMHDR* nh = (NMHDR*)l;
@@ -1049,6 +1100,20 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 }
                 return CDRF_SKIPDEFAULT;
             }
+            if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && (cd->iSubItem == 5 || cd->iSubItem == 6) && cd->nmcd.dwItemSpec < g_nics.size()) {
+                const Traf* tp = TrafOf(g_nics[cd->nmcd.dwItemSpec]); HDC dc = cd->nmcd.hdc; bool dn = cd->iSubItem == 5;
+                RECT rc; ListView_GetSubItemRect(g_list, (int)cd->nmcd.dwItemSpec, cd->iSubItem, LVIR_BOUNDS, &rc); rc.right -= 1; rc.bottom -= 1;
+                bool sel = (ListView_GetItemState(g_list, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+                HBRUSH bg = CreateSolidBrush(sel ? RGB(229,229,229) : RGB(255,255,255)); FillRect(dc, &rc, bg); DeleteObject(bg);
+                if (tp) {
+                    double bps = dn ? tp->down : tp->up, fr = log10(1 + bps) / 8.1; if (fr > 1) fr = 1;   // 對數刻度，滿格約 1 Gbps
+                    RECT br = rc; br.top += 3; br.bottom -= 3; br.right = br.left + (LONG)((rc.right - rc.left) * fr);
+                    HBRUSH b = CreateSolidBrush(dn ? RGB(160,215,170) : RGB(160,195,240)); FillRect(dc, &br, b); DeleteObject(b);
+                    RECT tr = rc; tr.left += 4; SetBkMode(dc, TRANSPARENT); SetTextColor(dc, dn ? RGB(0,110,30) : RGB(0,70,160));
+                    wstring t = FmtRate(bps); DrawTextW(dc, t.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
+                return CDRF_SKIPDEFAULT;
+            }
             if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->iSubItem == 2 && cd->nmcd.dwItemSpec < g_nics.size()) {
                 const wstring& st = g_nics[cd->nmcd.dwItemSpec].status;
                 cd->clrText = st == L"已連線" ? RGB(0,140,40) : st == L"未連線" ? RGB(215,110,0) : RGB(200,30,30);
@@ -1062,7 +1127,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int sel = SelNic(); wstring keep = (sel >= 0 && sel < (int)g_nics.size()) ? g_nics[sel].name : L"";
             SortNics(); Repopulate(keep);
             HWND hd = ListView_GetHeader(g_list);
-            for (int i = 0; i < 6; i++) { HDITEMW hi{}; hi.mask = HDI_FORMAT; Header_GetItem(hd, i, &hi); hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+            for (int i = 0; i < 8; i++) { HDITEMW hi{}; hi.mask = HDI_FORMAT; Header_GetItem(hd, i, &hi); hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
                 if (i == g_sortCol) hi.fmt |= g_sortAsc ? HDF_SORTUP : HDF_SORTDOWN; Header_SetItem(hd, i, &hi); }
         }
         else if (nh->idFrom == ID_S_LIST && nh->code == LVN_ITEMCHANGED && (((NMLISTVIEW*)l)->uChanged & LVIF_STATE) && (((NMLISTVIEW*)l)->uNewState & LVIS_SELECTED)) LoadSchedUi();
@@ -1149,6 +1214,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0; }
     case WM_TIMER:
         if (w == ID_TM_POLL) RefreshNics(false);
+        if (w == ID_TM_TRAF) TrafSample();
 
         return 0;
     case WM_TRAY:
