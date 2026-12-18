@@ -7,7 +7,7 @@ Windows 網卡管理小工具。Win32 GUI + 命令列，MSVC x64 編譯。變更
 | 項目 | 內容 |
 |---|---|
 | 語言／編譯 | C++（Win32 API），MSVC x64，`build.bat` 建置 |
-| 輸出 | `build\nic-switch.exe`（檔名固定） |
+| 輸出 | `build\nic-switch.exe`（GUI 版）與 `build\nic-switch.com`（主控台版，給 CLI 使用）；檔名固定 |
 | 版本號 | 內嵌於 exe 的「檔案版本」「產品版本」，格式 `YYYYMMDD_HHMMSS`（建置時間）；視窗標題與「選項」頁也顯示 |
 | 設定檔 | exe 同資料夾 `nic-switch.xml`（UTF-8） |
 | 記錄檔 | exe 同資料夾 `nic-switch.log`（排程執行結果） |
@@ -73,8 +73,11 @@ Windows 網卡管理小工具。Win32 GUI + 命令列，MSVC x64 編譯。變更
 ## 4. 命令列（CLI）
 
 所有功能皆可由命令列操作。需在**系統管理員**終端機執行。無參數則開啟視窗。結束代碼：0 成功、1 執行失敗、2 參數錯誤。
-程式為視窗（GUI 子系統）程式：終端機預設不等它結束，要等待請用
-`Start-Process .\nic-switch.exe -Wait -NoNewWindow -ArgumentList "list"`。
+建置會產生兩個檔案，放在同一資料夾：
+- `nic-switch.exe`：GUI 版（視窗、系統匣、工作排程器、開機啟動都用它）。
+- `nic-switch.com`：主控台版，內容與 exe 相同、只負責 CLI。在終端機輸入 `nic-switch`（不加副檔名）時，Windows 依 PATHEXT 會優先執行 `.com`，所以 cmd／PowerShell 會等它結束、可取得結束代碼，且 `nic-switch /?` 與 `--help` 會**逐頁顯示**（空白鍵或 Enter 下一頁，Q 或 Esc 結束；導向到檔案或管線時一次輸出全部）。
+- `nic-switch.com` 不加參數或加 `--tray` 時，會轉而開啟 GUI 版 exe。
+- 若直接執行 `nic-switch.exe <指令>`，也能用，但 cmd 不會等它結束，輸出結束後會自動補送一次 Enter 讓提示字元重繪，且不分頁。
 
 ### 網卡
 | 指令 | 說明 |
@@ -138,7 +141,7 @@ nic-switch/
 ├─ res/app.rc, app.ico   版本資源與圖示
 ├─ tools/make-ico.ps1    由 SVG 圖形產生 app.ico
 ├─ network-tree.svg      logo 來源
-├─ build.bat             建置（產生版本號、rc、cl）
+├─ build.bat             建置（產生版本號、rc、cl；輸出 exe 與 com）
 ├─ docs/                 文件（features.md、usage.md）
 └─ README.md
 ```
@@ -155,5 +158,5 @@ nic-switch/
 - 排程工作設為「使用者登入時才執行」，未登入 Windows 時不會執行。
 - 舊版（單一排程）的設定不會自動移轉。
 - 網卡名稱含雙引號（`"`）時，套用方案不支援。
-- CLI 在非系統管理員終端機啟動時會跳 UAC，輸出可能無法顯示在原終端機。
+- `nic-switch.com` 不要求系統管理員（asInvoker），但變更網卡、寫入工作排程器需要；非管理員終端機會得到「操作失敗」訊息。`nic-switch.exe` 需要系統管理員。
 - 本專案尚未在有 Wi-Fi 網卡的機器上測試訊號顯示；排程與 CLI 的實際執行亦待使用者驗證。

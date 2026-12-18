@@ -327,10 +327,12 @@ static wstring TaskNextRun(int id) {
     size_t a = u.find(L"\",\""); if (a == wstring::npos) return L"?"; a += 3; size_t e = u.find(L"\",\"", a); if (e == wstring::npos) return L"?";
     wstring t = u.substr(a, e - a); return t == L"N/A" || t == L"不適用" ? L"-" : t;
 }
+// 排程與開機啟動一律指向 GUI 版 .exe（主控台版為同名 .com）
+static wstring GuiExe(wstring p) { size_t n = p.size(); if (n > 4 && _wcsicmp(p.c_str() + n - 4, L".com") == 0) p.replace(n - 4, 4, L".exe"); return p; }
 static const wchar_t* ActName(int a);
 static bool TaskCreate(const Sched& e) {
     static const wchar_t* dn[] = { L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday" };
-    wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    wchar_t exe0[MAX_PATH]; GetModuleFileNameW(nullptr, exe0, MAX_PATH); wstring exe = GuiExe(exe0);
     wchar_t un[256] = L"", dom[256] = L""; DWORD n = 256; GetUserNameW(un, &n); GetEnvironmentVariableW(L"USERDOMAIN", dom, 256);
     wchar_t tm[32]; wsprintfW(tm, L"2026-01-01T%02d:%02d:00", e.hh, e.mm);
     wstring sch = e.mode == 0 ? L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>"
@@ -401,7 +403,7 @@ static void LoadProfUi() {
 static const wchar_t* RUNKEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static bool AutoGet() { return RegGetValueW(HKEY_CURRENT_USER, RUNKEY, L"NicSwitch", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS; }
 static void AutoSet(bool on) {
-    if (on) { wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); wstring v = L"\"" + wstring(p) + L"\" --tray";
+    if (on) { wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); wstring v = L"\"" + GuiExe(p) + L"\" --tray";
         RegSetKeyValueW(HKEY_CURRENT_USER, RUNKEY, L"NicSwitch", REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * 2)); }
     else RegDeleteKeyValueW(HKEY_CURRENT_USER, RUNKEY, L"NicSwitch");
 }
@@ -466,7 +468,12 @@ static void Out(const wstring& t) {
         init = true; AttachConsole(ATTACH_PARENT_PROCESS); HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m;
         if (h && h != INVALID_HANDLE_VALUE && !GetConsoleMode(h, &m)) { o = h; con = false; }   // 已導向檔案／管線
         else { o = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr); con = true; g_cliCon = o != INVALID_HANDLE_VALUE;
-               if (g_cliCon) { DWORD w; WriteConsoleW(o, L"\r\n", 2, &w, nullptr); } }   // 殼層提示字元已先印出，換行避免與輸出黏在一起
+#ifndef NIC_CONSOLE
+               if (g_cliCon) { DWORD w; WriteConsoleW(o, L"\r\n", 2, &w, nullptr); }   // 殼層提示字元已先印出，換行避免與輸出黏在一起
+#else
+               g_cliCon = false;   // 主控台版：殼層會等待程式結束，不需補送 Enter
+#endif
+        }
     }
     if (o == INVALID_HANDLE_VALUE) return; DWORD w;
     if (con) WriteConsoleW(o, t.c_str(), (DWORD)t.size(), &w, nullptr);
@@ -474,77 +481,105 @@ static void Out(const wstring& t) {
            WideCharToMultiByte(CP_UTF8, 0, t.c_str(), (int)t.size(), &u[0], n, nullptr, nullptr); WriteFile(o, u.data(), (DWORD)u.size(), &w, nullptr); }
 }
 static wstring JEsc(const wstring& v) { wstring o; for (wchar_t c : v) { if (c == L'"' || c == L'\\') { o += L'\\'; o += c; } else if (c < 32) o += L' '; else o += c; } return o; }
-static void CliHelp() {
-    Out(
-    L"nic-switch - Windows network adapter manager\r\n"
-    L"\r\n"
-    L"USAGE\r\n"
-    L"  nic-switch                       Open the GUI\r\n"
-    L"  nic-switch <command> [options]   Run a command (needs an Administrator console)\r\n"
-    L"\r\n"
-    L"ADAPTERS\r\n"
-    L"  list [--json]\r\n"
-    L"      List adapters (same list as Windows Network Connections).\r\n"
-    L"  show --nic <name>\r\n"
-    L"      Show IP address, mask, gateway, DNS and other parameters.\r\n"
-    L"  enable --nic <name>\r\n"
-    L"      Enable an adapter.\r\n"
-    L"  disable --nic <name>\r\n"
-    L"      Disable an adapter.\r\n"
-    L"  apply --nic <name> --profile <id|name>\r\n"
-    L"      Apply a network profile to an adapter.\r\n"
-    L"\r\n"
-    L"PROFILES (1-20, default 5)\r\n"
-    L"  profiles [--json]\r\n"
-    L"      List profiles.\r\n"
-    L"  profile-add [--name <text>] [--dhcp | --ip <addr> --mask <mask>\r\n"
-    L"              [--gw <addr>] [--dns1 <addr>] [--dns2 <addr>]]\r\n"
-    L"      Add a profile.\r\n"
-    L"  profile-set --profile <id|name> [--name <text>] [--dhcp | --static]\r\n"
-    L"              [--ip <addr>] [--mask <mask>] [--gw <addr>] [--dns1 <addr>] [--dns2 <addr>]\r\n"
-    L"      Change a profile. Any IP option implies a static profile.\r\n"
-    L"  profile-delete --profile <id|name>\r\n"
-    L"      Delete a profile (at least one must remain).\r\n"
-    L"\r\n"
-    L"SCHEDULES (run by Windows Task Scheduler)\r\n"
-    L"  schedules [--json]\r\n"
-    L"      List schedules with the next run time.\r\n"
-    L"  schedule-add --action <apply|enable|disable> --nic <name> [--profile <id|name>]\r\n"
-    L"               --mode <daily|weekly> [--day <0-6|sun..sat>] --time <HH:MM> [--disabled]\r\n"
-    L"      Add a schedule. apply needs --profile; weekly needs --day.\r\n"
-    L"  schedule-set --id <n> [--action <..>] [--nic <name>] [--profile <id|name>]\r\n"
-    L"               [--mode <..>] [--day <..>] [--time <HH:MM>] [--enabled | --disabled]\r\n"
-    L"      Change a schedule.\r\n"
-    L"  schedule-delete --id <n>\r\n"
-    L"      Delete a schedule and its Windows task.\r\n"
-    L"  schedule-run --id <n>\r\n"
-    L"      Run a schedule now (same as --run-schedule <n>).\r\n"
-    L"\r\n"
-    L"OTHER\r\n"
-    L"  autostart [on|off]\r\n"
-    L"      Show or set start with Windows (starts hidden in the system tray).\r\n"
-    L"  version\r\n"
-    L"      Show the build version.\r\n"
-    L"  --tray\r\n"
-    L"      Start the GUI hidden in the system tray.\r\n"
-    L"  --help\r\n"
-    L"      Show this help.\r\n"
-    L"\r\n"
-    L"NOTES\r\n"
-    L"  <id|name>   Profile number (1-based) or profile name.\r\n"
-    L"  --day       0-6 (0 = Sunday) or sun, mon, tue, wed, thu, fri, sat.\r\n"
-    L"  --time      24-hour HH:MM, e.g. 08:30.\r\n"
-    L"  --json      Machine-readable output (list, profiles, schedules).\r\n"
-    L"\r\n"
-    L"EXIT CODES\r\n"
-    L"  0  success\r\n"
-    L"  1  command failed\r\n"
-    L"  2  invalid arguments\r\n"
-    L"\r\n"
-    L"TIP\r\n"
-    L"  nic-switch is a GUI program, so a console does not wait for it. To wait for it:\r\n"
-    L"  Start-Process .\\nic-switch.exe -Wait -NoNewWindow -ArgumentList \"list --json\"\r\n");
+static const wchar_t* kHelp[] = {
+    L"nic-switch - Windows network adapter manager",
+    L"",
+    L"USAGE",
+    L"  nic-switch                       Open the GUI",
+    L"  nic-switch <command> [options]   Run a command (needs an Administrator console)",
+    L"",
+    L"ADAPTERS",
+    L"  list [--json]",
+    L"      List adapters (same list as Windows Network Connections).",
+    L"  show --nic <name>",
+    L"      Show IP address, mask, gateway, DNS and other parameters.",
+    L"  enable --nic <name>",
+    L"      Enable an adapter.",
+    L"  disable --nic <name>",
+    L"      Disable an adapter.",
+    L"  apply --nic <name> --profile <id|name>",
+    L"      Apply a network profile to an adapter.",
+    L"",
+    L"PROFILES (1-20, default 5)",
+    L"  profiles [--json]",
+    L"      List profiles.",
+    L"  profile-add [--name <text>] [--dhcp | --ip <addr> --mask <mask>",
+    L"              [--gw <addr>] [--dns1 <addr>] [--dns2 <addr>]]",
+    L"      Add a profile.",
+    L"  profile-set --profile <id|name> [--name <text>] [--dhcp | --static]",
+    L"              [--ip <addr>] [--mask <mask>] [--gw <addr>] [--dns1 <addr>] [--dns2 <addr>]",
+    L"      Change a profile. Any IP option implies a static profile.",
+    L"  profile-delete --profile <id|name>",
+    L"      Delete a profile (at least one must remain).",
+    L"",
+    L"SCHEDULES (run by Windows Task Scheduler)",
+    L"  schedules [--json]",
+    L"      List schedules with the next run time.",
+    L"  schedule-add --action <apply|enable|disable> --nic <name> [--profile <id|name>]",
+    L"               --mode <daily|weekly> [--day <0-6|sun..sat>] --time <HH:MM> [--disabled]",
+    L"      Add a schedule. apply needs --profile; weekly needs --day.",
+    L"  schedule-set --id <n> [--action <..>] [--nic <name>] [--profile <id|name>]",
+    L"               [--mode <..>] [--day <..>] [--time <HH:MM>] [--enabled | --disabled]",
+    L"      Change a schedule.",
+    L"  schedule-delete --id <n>",
+    L"      Delete a schedule and its Windows task.",
+    L"  schedule-run --id <n>",
+    L"      Run a schedule now (same as --run-schedule <n>).",
+    L"",
+    L"OTHER",
+    L"  autostart [on|off]",
+    L"      Show or set start with Windows (starts hidden in the system tray).",
+    L"  version",
+    L"      Show the build version.",
+    L"  --tray",
+    L"      Start the GUI hidden in the system tray.",
+    L"  --help",
+    L"      Show this help.",
+    L"",
+    L"NOTES",
+    L"  <id|name>   Profile number (1-based) or profile name.",
+    L"  --day       0-6 (0 = Sunday) or sun, mon, tue, wed, thu, fri, sat.",
+    L"  --time      24-hour HH:MM, e.g. 08:30.",
+    L"  --json      Machine-readable output (list, profiles, schedules).",
+    L"",
+    L"EXIT CODES",
+    L"  0  success",
+    L"  1  command failed",
+    L"  2  invalid arguments",
+    L"",
+    L"TIP",
+    L"  nic-switch is a GUI program, so a console does not wait for it. To wait for it:",
+    L"  Start-Process .\\nic-switch.exe -Wait -NoNewWindow -ArgumentList \"list --json\""
+};
+// 逐頁顯示：僅在「主控台版 (nic-switch.com)」且輸入／輸出皆為主控台時分頁；空白鍵或 Enter 下一頁，Q／Esc 結束
+static void PageOut(const vector<wstring>& L) {
+    HANDLE co = GetStdHandle(STD_OUTPUT_HANDLE), ci = GetStdHandle(STD_INPUT_HANDLE); DWORD m0 = 0, m1 = 0;
+    bool inter = false;
+#ifdef NIC_CONSOLE
+    inter = co && ci && GetConsoleMode(co, &m0) && GetConsoleMode(ci, &m1);
+#endif
+    CONSOLE_SCREEN_BUFFER_INFO bi{};
+    if (inter) inter = GetConsoleScreenBufferInfo(co, &bi) != 0;
+    if (!inter) { for (auto& l : L) Out(l + L"\r\n"); return; }
+    int rows = bi.srWindow.Bottom - bi.srWindow.Top + 1, cols = bi.srWindow.Right - bi.srWindow.Left + 1, per = std::max(5, rows - 1), used = 0;
+    const wstring more = L"-- More -- (Space/Enter: next page, Q: quit) ";
+    for (size_t i = 0; i < L.size(); i++) {
+        Out(L[i] + L"\r\n"); used += std::max(1, ((int)L[i].size() + cols - 1) / cols);
+        if (used >= per && i + 1 < L.size()) {
+            Out(more); SetConsoleMode(ci, 0); bool next = false, quit = false;
+            while (!next && !quit) {
+                INPUT_RECORD r; DWORD n; if (!ReadConsoleInputW(ci, &r, 1, &n) || !n) { quit = true; break; }
+                if (r.EventType != KEY_EVENT || !r.Event.KeyEvent.bKeyDown) continue;
+                WORD vk = r.Event.KeyEvent.wVirtualKeyCode; wchar_t ch = r.Event.KeyEvent.uChar.UnicodeChar;
+                if (vk == VK_SPACE || vk == VK_RETURN || ch == L' ' || ch == L'\r') next = true;
+                else if (vk == VK_ESCAPE || ch == L'q' || ch == L'Q' || ch == 3) quit = true;
+            }
+            SetConsoleMode(ci, m1); Out(L"\r" + wstring(more.size(), L' ') + L"\r");
+            if (quit) return; used = 0;
+        }
+    }
 }
+static void CliHelp() { vector<wstring> v; for (auto l : kHelp) v.push_back(l); PageOut(v); }
 struct CliArgs { vector<wstring> pos; std::map<wstring, wstring> kv; };
 static bool CliParse(const vector<wstring>& a, CliArgs& r) {
     static const wchar_t* bools[] = { L"--json", L"--dhcp", L"--static", L"--disabled", L"--enabled" };
@@ -977,7 +1012,13 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     LoadCfg();
     { int ac = 0; wchar_t** av = CommandLineToArgvW(GetCommandLineW(), &ac); vector<wstring> args;
       for (int i = 1; av && i < ac; i++) args.push_back(av[i]);
-      int rc = RunCli(args); if (rc >= 0) { CliFinish(); return rc; } }
+      int rc = RunCli(args); if (rc >= 0) { CliFinish(); return rc; }
+#ifdef NIC_CONSOLE
+      // 主控台版只負責 CLI；要開視窗時交給 GUI 版 nic-switch.exe
+      wchar_t me[MAX_PATH]; GetModuleFileNameW(nullptr, me, MAX_PATH); wstring gui = GuiExe(me);
+      ShellExecuteW(nullptr, L"open", gui.c_str(), args.empty() ? nullptr : L"--tray", nullptr, SW_SHOWNORMAL); return 0;
+#endif
+    }
     CheckEnv();
     g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"NicSwitch";
