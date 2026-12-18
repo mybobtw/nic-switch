@@ -1123,14 +1123,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             auto cd = (NMLVCUSTOMDRAW*)l;
             if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
             if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
-            if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->iSubItem == 3 && cd->nmcd.dwItemSpec < g_nics.size()) {
-                const Nic& n = g_nics[cd->nmcd.dwItemSpec]; HDC dc = cd->nmcd.hdc;
-                RECT rc; ListView_GetSubItemRect(g_list, (int)cd->nmcd.dwItemSpec, 3, LVIR_BOUNDS, &rc);
-                rc.right -= 1; rc.bottom -= 1;
-                bool sel = (ListView_GetItemState(g_list, (int)cd->nmcd.dwItemSpec, LVIS_SELECTED) & LVIS_SELECTED) != 0;
-                HBRUSH bg = CreateSolidBrush(sel ? RGB(229,229,229) : RGB(255,255,255)); FillRect(dc, &rc, bg); DeleteObject(bg);
-                if (n.sigLevel > 0) DrawSig(dc, rc, n.sigLevel, n.signal);
-                return CDRF_SKIPDEFAULT;
+            if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && cd->iSubItem == 3 && cd->nmcd.dwItemSpec < g_nics.size()) {   // 清單只顯示文字（三角形在網卡參數表）
+                int lv = g_nics[cd->nmcd.dwItemSpec].sigLevel;
+                cd->clrText = lv == 1 ? RGB(0,140,40) : lv == 2 ? RGB(215,110,0) : RGB(200,30,30);
+                return CDRF_NEWFONT;
             }
             if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) && (cd->iSubItem == 5 || cd->iSubItem == 6) && cd->nmcd.dwItemSpec < g_nics.size()) {
                 const Traf* tp = TrafOf(g_nics[cd->nmcd.dwItemSpec]); HDC dc = cd->nmcd.hdc; bool dn = cd->iSubItem == 5;
