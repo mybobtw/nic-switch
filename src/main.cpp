@@ -1071,9 +1071,9 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         { HWND lg = Mk(3, L"STATIC", L"", SS_ICON, 40, 150, 128, 128, 0);
           SendMessageW(lg, STM_SETICON, (WPARAM)(HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 128, 128, 0), 0); }
         // page 5：版權
-        Mk(5, L"STATIC", L"作者：", SS_RIGHT, 40, 54, 110, 28, 0);          // 標籤靠右，冒號對齊
+        Mk(5, L"STATIC", L"作\u3000\u3000者：", SS_LEFT, 40, 54, 110, 28, 0);   // 以全形空白補成四字寬，左緣與冒號都對齊
         Mk(5, L"STATIC", L"嘸用", SS_LEFT, 155, 54, 560, 28, 0);
-        Mk(5, L"STATIC", L"授權說明：", SS_RIGHT, 40, 94, 110, 28, 0);
+        Mk(5, L"STATIC", L"授權說明：", SS_LEFT, 40, 94, 110, 28, 0);
         Mk(5, L"SysLink", L"凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，所有檔案皆可自由使用、修改與散佈。", WS_TABSTOP, 155, 94, 570, 80, 990);   // 可點擊的連結
         { HWND hl = Mk(4, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 50, 720, 460, ID_HELP);
           ListView_SetExtendedListViewStyle(hl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
