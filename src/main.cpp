@@ -55,7 +55,7 @@ static bool AnySched() { for (auto& x : g_sch) if (x.en) return true; return fal
 static vector<Nic> g_nics;
 static wstring g_sig, g_cfg;
 static HWND g_wnd, g_tab, g_list, g_status;
-static HFONT g_font;
+static HFONT g_font, g_fontBig;
 static vector<std::pair<HWND, int>> g_ctl;
 static std::map<int, COLORREF> g_btnClr;
 static const COLORREF g_tabClr[6] = { RGB(0,120,215), RGB(16,137,62), RGB(202,80,16), RGB(136,23,152), RGB(0,130,153), RGB(160,110,0) };
@@ -1071,12 +1071,12 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         { HWND lg = Mk(3, L"STATIC", L"", SS_ICON, 40, 150, 128, 128, 0);
           SendMessageW(lg, STM_SETICON, (WPARAM)(HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 128, 128, 0), 0); }
         // page 5：版權
-        Mk(5, L"STATIC", L"作\u3000\u3000者：", SS_LEFT, 40, 54, 80, 28, 0);   // 以全形空白補成四字寬，左緣與冒號都對齊
-        Mk(5, L"STATIC", L"嘸用", SS_LEFT, 122, 54, 600, 28, 0);
-        Mk(5, L"STATIC", L"授權說明：", SS_LEFT, 40, 94, 80, 28, 0);
-        Mk(5, L"SysLink", L"凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，所有檔案皆可自由使用、修改與散佈。", WS_TABSTOP, 122, 94, 610, 30, 990);   // 可點擊的連結
-        Mk(5, L"STATIC", L"專案網址：", SS_LEFT, 40, 134, 80, 28, 0);
-        Mk(5, L"SysLink", L"<a href=\"https://github.com/mybobtw\">https://github.com/mybobtw</a>", WS_TABSTOP, 122, 134, 610, 30, 991);
+        Mk(5, L"STATIC", L"作\u3000\u3000者：", SS_LEFT, 40, 54, 92, 30, 0);   // 以全形空白補成四字寬，左緣與冒號都對齊
+        Mk(5, L"STATIC", L"嘸用", SS_LEFT, 134, 54, 600, 30, 0);
+        Mk(5, L"STATIC", L"授權說明：", SS_LEFT, 40, 96, 92, 30, 0);
+        Mk(5, L"SysLink", L"凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，所有檔案皆可自由使用、修改與散佈。", WS_TABSTOP, 134, 96, 600, 56, 990);   // 可點擊的連結
+        Mk(5, L"STATIC", L"專案網址：", SS_LEFT, 40, 164, 92, 30, 0);
+        Mk(5, L"SysLink", L"<a href=\"https://github.com/mybobtw\">https://github.com/mybobtw</a>", WS_TABSTOP, 134, 164, 600, 30, 991);
         { HWND hl = Mk(4, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 50, 720, 460, ID_HELP);
           ListView_SetExtendedListViewStyle(hl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
           LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 150; ListView_InsertColumn(hl, 0, &c);
@@ -1115,6 +1115,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         SendMessageW(H(ID_O_AUTO), BM_SETCHECK, AutoGet(), 0);
         EnableWindow(H(ID_S_DAY), FALSE);
         EnumChildWindows(h, [](HWND c, LPARAM) -> BOOL { SendMessageW(c, WM_SETFONT, (WPARAM)g_font, TRUE); return TRUE; }, 0);
+        for (auto& c : g_ctl) if (c.second == 5) SendMessageW(c.first, WM_SETFONT, (WPARAM)g_fontBig, TRUE);   // 版權頁字型加大一級（16px）
         RefreshNics(true); RefreshSchedList(); ShowPage(0);
         g_nid = { sizeof g_nid }; g_nid.hWnd = h; g_nid.uID = 1; g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         g_nid.uCallbackMessage = WM_TRAY; g_nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)); wcscpy_s(g_nid.szTip, L"Nic Switch");
@@ -1299,6 +1300,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     }
     CheckEnv();
     g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
+    g_fontBig = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"NicSwitch";
     wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
     RegisterClassW(&wc);
