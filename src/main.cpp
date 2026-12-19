@@ -895,7 +895,7 @@ static int RunCli(const vector<wstring>& a) {
                     o += wstring(i ? L"," : L"") + L"\r\n  {\"ssid\":\"" + JEsc(w.ssid) + L"\",\"signal\":" + std::to_wstring(w.pct) + L",\"level\":\"" + JEsc(SigTextOf(w.pct).substr(0, 1)) + L"\",\"security\":\"" +
                          JEsc(SecTextOf(w)) + L"\",\"connected\":" + (w.connected ? L"true" : L"false") + L",\"saved\":" + (w.saved ? L"true" : L"false") + L"}"; }
                     Out(o + L"\r\n]\r\n"); }
-                else { Out(L"SSID\t訊號\t安全性\t狀態\r\n"); for (auto& w : nets) Out(w.ssid + L"\t" + SigTextOf(w.pct) + L"\t" + SecTextOf(w) + L"\t" + (w.connected ? L"已連線" : w.saved ? L"已儲存" : L"") + L"\r\n"); }
+                else { Out(L"SSID\t訊號\t安全性\t狀態\r\n"); for (auto& w : nets) Out(w.ssid + L"\t" + SigTextOf(w.pct) + L"\t" + SecTextOf(w) + L"\t" + (w.connected ? L"已連線" : w.saved ? L"已儲存" : L"未儲存") + L"\r\n"); }
             } else {
                 if (!Has(c, L"--ssid")) { Out(L"缺少 --ssid <名稱>\r\n"); rc = 2; }
                 else { const WNet* t = nullptr; for (auto& w : nets) if (w.ssid == Val(c, L"--ssid")) t = &w;
@@ -935,7 +935,7 @@ static void WdRefresh() {
     g_wd->nets = WlanNetworks(g_wd->h, g_wd->g); ListView_DeleteAllItems(g_wd->list); wstring cur = L"目前未連線", cursel;
     for (int i = 0; i < (int)g_wd->nets.size(); i++) { WNet& w = g_wd->nets[i];
         LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = i; it.pszText = (LPWSTR)w.ssid.c_str(); ListView_InsertItem(g_wd->list, &it);
-        wstring sg = SigTextOf(w.pct), sc = SecTextOf(w), st = w.connected ? L"已連線" : w.saved ? L"已儲存" : L"";
+        wstring sg = SigTextOf(w.pct), sc = SecTextOf(w), st = w.connected ? L"已連線" : w.saved ? L"已儲存" : L"未儲存";
         ListView_SetItemText(g_wd->list, i, 1, (LPWSTR)sg.c_str()); ListView_SetItemText(g_wd->list, i, 2, (LPWSTR)sc.c_str()); ListView_SetItemText(g_wd->list, i, 3, (LPWSTR)st.c_str());
         if (w.connected) cur = L"目前連線：" + w.ssid + L"（" + sg + L"）";
         if (w.ssid == keep) ListView_SetItemState(g_wd->list, i, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
@@ -983,7 +983,7 @@ static LRESULT CALLBACK WifiProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 const WNet& n = g_wd->nets[cd->nmcd.dwItemSpec];
                 cd->clrText = GetSysColor(COLOR_WINDOWTEXT);   // clrText 會沿用上一欄，每欄都要重設
                 if (cd->iSubItem == 1) { int lv = SigLevelOf(n.pct); cd->clrText = lv == 1 ? RGB(0,140,40) : lv == 2 ? RGB(215,110,0) : RGB(200,30,30); }
-                if (cd->iSubItem == 3) cd->clrText = n.connected ? RGB(0,140,40) : n.saved ? RGB(0,90,200) : GetSysColor(COLOR_WINDOWTEXT);   // 已連線＝綠、已儲存＝藍
+                if (cd->iSubItem == 3) cd->clrText = n.connected ? RGB(0,140,40) : n.saved ? RGB(0,90,200) : RGB(215,110,0);   // 已連線＝綠、已儲存＝藍、未儲存＝橘
                 return CDRF_NEWFONT;
             }
             return CDRF_DODEFAULT;
