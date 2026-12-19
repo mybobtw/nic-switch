@@ -1074,9 +1074,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Mk(5, L"STATIC", L"作\u3000\u3000者：", SS_LEFT, 40, 54, 92, 30, 0);   // 以全形空白補成四字寬，左緣與冒號都對齊
         Mk(5, L"STATIC", L"嘸用", SS_LEFT, 134, 54, 600, 30, 0);
         Mk(5, L"STATIC", L"授權說明：", SS_LEFT, 40, 96, 92, 30, 0);
-        Mk(5, L"SysLink", L"凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，所有檔案皆可自由使用、修改與散佈。", WS_TABSTOP, 134, 96, 600, 56, 990);   // 可點擊的連結
-        Mk(5, L"STATIC", L"專案網址：", SS_LEFT, 40, 164, 92, 30, 0);
-        Mk(5, L"SysLink", L"<a href=\"https://github.com/mybobtw\">https://github.com/mybobtw</a>", WS_TABSTOP, 134, 164, 600, 30, 991);
+        Mk(5, L"SysLink", L"凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，", WS_TABSTOP, 134, 96, 600, 30, 990);
+        Mk(5, L"STATIC", L"所有檔案皆可自由使用、修改與散佈。", SS_LEFT, 134, 128, 600, 30, 0);   // 固定折行   // 可點擊的連結
+        Mk(5, L"STATIC", L"專案網址：", SS_LEFT, 40, 176, 92, 30, 0);
+        Mk(5, L"SysLink", L"<a href=\"https://github.com/mybobtw\">https://github.com/mybobtw</a>", WS_TABSTOP, 134, 176, 600, 30, 991);
         { HWND hl = Mk(4, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 50, 720, 460, ID_HELP);
           ListView_SetExtendedListViewStyle(hl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
           LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 150; ListView_InsertColumn(hl, 0, &c);
