@@ -58,7 +58,7 @@ static HWND g_wnd, g_tab, g_list, g_status;
 static HFONT g_font;
 static vector<std::pair<HWND, int>> g_ctl;
 static std::map<int, COLORREF> g_btnClr;
-static const COLORREF g_tabClr[5] = { RGB(0,120,215), RGB(16,137,62), RGB(202,80,16), RGB(136,23,152), RGB(0,130,153) };
+static const COLORREF g_tabClr[6] = { RGB(0,120,215), RGB(16,137,62), RGB(202,80,16), RGB(136,23,152), RGB(0,130,153), RGB(160,110,0) };
 static NOTIFYICONDATAW g_nid;
 
 // ---------- helpers ----------
@@ -1021,8 +1021,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CREATE: {
         g_wnd = h;
         g_tab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TCS_OWNERDRAWFIXED, 10, 10, 740, 520, h, (HMENU)ID_TAB, nullptr, nullptr);
-        const wchar_t* tn[] = { L"網卡管理", L"網路方案", L"排程", L"選項", L"說明" };
-        for (int i = 0; i < 5; i++) { TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = (LPWSTR)tn[i]; TabCtrl_InsertItem(g_tab, i, &ti); }
+        const wchar_t* tn[] = { L"網卡管理", L"網路方案", L"排程", L"選項", L"說明", L"版權" };
+        for (int i = 0; i < 6; i++) { TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = (LPWSTR)tn[i]; TabCtrl_InsertItem(g_tab, i, &ti); }
         // page 0
         g_list = Mk(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 20, 50, 720, 200, ID_LIST);
         ListView_SetExtendedListViewStyle(g_list, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
@@ -1070,6 +1070,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Lbl(3, (L"版本：" + wstring(APP_VER)).c_str(), 40, 110, 400);
         { HWND lg = Mk(3, L"STATIC", L"", SS_ICON, 40, 150, 128, 128, 0);
           SendMessageW(lg, STM_SETICON, (WPARAM)(HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 128, 128, 0), 0); }
+        // page 5：版權
+        Mk(5, L"STATIC", L"版權", SS_LEFT, 40, 50, 300, 28, 0);
+        Mk(5, L"STATIC", L"作者：嘸用", SS_LEFT, 40, 100, 680, 28, 0);
+        Mk(5, L"STATIC", L"授權說明：凡用於推廣 https://web.ija.one 者，形式不限，所有檔案皆可自由使用、修改與散佈。", SS_LEFT, 40, 140, 680, 80, 0);
         { HWND hl = Mk(4, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 50, 720, 460, ID_HELP);
           ListView_SetExtendedListViewStyle(hl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
           LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 150; ListView_InsertColumn(hl, 0, &c);
@@ -1188,7 +1192,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto d = (DRAWITEMSTRUCT*)l;
         if (d->CtlType == ODT_TAB) {
             wchar_t t[32]; TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = t; ti.cchTextMax = 32; TabCtrl_GetItem(g_tab, d->itemID, &ti);
-            COLORREF c = g_tabClr[d->itemID % 5]; bool sel = (d->itemState & ODS_SELECTED) != 0;
+            COLORREF c = g_tabClr[d->itemID % 6]; bool sel = (d->itemState & ODS_SELECTED) != 0;
             if (!sel) c = RGB((GetRValue(c) + 255 * 2) / 3, (GetGValue(c) + 255 * 2) / 3, (GetBValue(c) + 255 * 2) / 3);
             HBRUSH b = CreateSolidBrush(c); FillRect(d->hDC, &d->rcItem, b); DeleteObject(b);
             SetBkMode(d->hDC, TRANSPARENT); SetTextColor(d->hDC, sel ? RGB(255,255,255) : RGB(30,30,30));
