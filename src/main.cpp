@@ -57,6 +57,7 @@ static wstring g_sig, g_cfg;
 static HWND g_wnd, g_tab, g_list, g_status;
 static HFONT g_font, g_fontBig;
 static vector<std::pair<HWND, int>> g_ctl;
+static vector<HWND> g_cpText;   // 版權頁的內容控制項（黑色字）
 static std::map<int, COLORREF> g_btnClr;
 static const COLORREF g_tabClr[6] = { RGB(0,120,215), RGB(16,137,62), RGB(202,80,16), RGB(136,23,152), RGB(0,130,153), RGB(160,110,0) };
 static NOTIFYICONDATAW g_nid;
@@ -1070,14 +1071,14 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Lbl(3, (L"版本：" + wstring(APP_VER)).c_str(), 40, 110, 400);
         { HWND lg = Mk(3, L"STATIC", L"", SS_ICON, 40, 150, 128, 128, 0);
           SendMessageW(lg, STM_SETICON, (WPARAM)(HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 128, 128, 0), 0); }
-        // page 5：版權
-        Mk(5, L"STATIC", L"作\u3000\u3000者：", SS_LEFT, 40, 54, 92, 30, 0);   // 以全形空白補成四字寬，左緣與冒號都對齊
-        Mk(5, L"STATIC", L"嘸用", SS_LEFT, 134, 54, 600, 30, 0);
-        Mk(5, L"STATIC", L"授權說明：", SS_LEFT, 40, 96, 92, 30, 0);
-        Mk(5, L"SysLink", L"凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，", WS_TABSTOP, 134, 96, 600, 30, 990);
-        Mk(5, L"STATIC", L"所有檔案皆可自由使用、修改與散佈。", SS_LEFT, 134, 128, 600, 30, 0);   // 固定折行   // 可點擊的連結
-        Mk(5, L"STATIC", L"專案網址：", SS_LEFT, 40, 176, 92, 30, 0);
-        Mk(5, L"SysLink", L"<a href=\"https://github.com/mybobtw\">https://github.com/mybobtw</a>", WS_TABSTOP, 134, 176, 600, 30, 991);
+        // page 5：版權（標籤深褐色、內容黑色；授權說明固定兩行）
+        Mk(5, L"STATIC", L"作\u3000\u3000者：", SS_LEFT, 40, 54, 92, 26, 0);   // 以全形空白補成四字寬，左緣與冒號都對齊
+        g_cpText.push_back(Mk(5, L"STATIC", L"嘸用", SS_LEFT, 134, 54, 600, 26, 0));
+        Mk(5, L"STATIC", L"授權說明：", SS_LEFT, 40, 90, 92, 26, 0);
+        g_cpText.push_back(Mk(5, L"SysLink", L"凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，", WS_TABSTOP, 134, 90, 600, 26, 990));   // 可點擊的連結
+        g_cpText.push_back(Mk(5, L"STATIC", L"所有檔案皆可自由使用、修改與散佈。", SS_LEFT, 134, 112, 600, 26, 0));   // 固定折行
+        Mk(5, L"STATIC", L"專案網址：", SS_LEFT, 40, 154, 92, 26, 0);
+        g_cpText.push_back(Mk(5, L"SysLink", L"<a href=\"https://github.com/mybobtw\">https://github.com/mybobtw</a>", WS_TABSTOP, 134, 154, 600, 26, 991));
         { HWND hl = Mk(4, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 50, 720, 460, ID_HELP);
           ListView_SetExtendedListViewStyle(hl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
           LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 150; ListView_InsertColumn(hl, 0, &c);
@@ -1210,7 +1211,9 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         break; }
     case WM_CTLCOLORSTATIC: {
         HDC dc = (HDC)w; SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, (HWND)l == g_status ? RGB(180,60,0) : RGB(20,60,140));
+        bool cp = false; for (HWND x : g_cpText) if (x == (HWND)l) cp = true;
+        bool cl = false; for (auto& c : g_ctl) if (c.second == 5 && c.first == (HWND)l) cl = true;   // 版權頁：標籤深褐、內容黑
+        SetTextColor(dc, (HWND)l == g_status ? RGB(180,60,0) : cp ? RGB(0,0,0) : cl ? RGB(130,50,20) : RGB(20,60,140));
         return (LRESULT)GetSysColorBrush(COLOR_BTNFACE); }
     case WM_COMMAND: {
         int id = LOWORD(w), ev = HIWORD(w);
