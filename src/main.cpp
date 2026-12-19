@@ -1073,7 +1073,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // page 5：版權
         Mk(5, L"STATIC", L"版權", SS_LEFT, 40, 50, 300, 28, 0);
         Mk(5, L"STATIC", L"作者：嘸用", SS_LEFT, 40, 100, 680, 28, 0);
-        Mk(5, L"STATIC", L"授權說明：凡用於推廣 https://web.ija.one 者，形式不限，所有檔案皆可自由使用、修改與散佈。", SS_LEFT, 40, 140, 680, 80, 0);
+        Mk(5, L"SysLink", L"授權說明：凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，所有檔案皆可自由使用、修改與散佈。", WS_TABSTOP, 40, 140, 680, 80, 990);   // 可點擊的連結
         { HWND hl = Mk(4, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 50, 720, 460, ID_HELP);
           ListView_SetExtendedListViewStyle(hl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
           LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 150; ListView_InsertColumn(hl, 0, &c);
@@ -1120,6 +1120,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0; }
     case WM_NOTIFY: {
         NMHDR* nh = (NMHDR*)l;
+        if (nh->idFrom == 990 && (nh->code == NM_CLICK || nh->code == NM_RETURN)) {   // 版權頁連結：開啟預設瀏覽器
+            ShellExecuteW(h, L"open", ((NMLINK*)l)->item.szUrl, nullptr, nullptr, SW_SHOWNORMAL); return 0; }
         if (nh->idFrom == ID_DETAIL && nh->code == NM_CUSTOMDRAW) {   // 加深列與欄隔線
             auto cd = (NMLVCUSTOMDRAW*)l;
             if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
@@ -1285,7 +1287,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES }; InitCommonControlsEx(&ic);
+    INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES | ICC_LINK_CLASS }; InitCommonControlsEx(&ic);
     wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); g_cfg = p; g_cfg = g_cfg.substr(0, g_cfg.find_last_of(L'\\')) + L"\\nic-switch_x64.xml";
     LoadCfg();
     { int ac = 0; wchar_t** av = CommandLineToArgvW(GetCommandLineW(), &ac); vector<wstring> args;
