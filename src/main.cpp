@@ -1071,10 +1071,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         { HWND lg = Mk(3, L"STATIC", L"", SS_ICON, 40, 150, 128, 128, 0);
           SendMessageW(lg, STM_SETICON, (WPARAM)(HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 128, 128, 0), 0); }
         // page 5：版權
-        Mk(5, L"STATIC", L"作\u3000\u3000者：", SS_LEFT, 40, 54, 110, 28, 0);   // 以全形空白補成四字寬，左緣與冒號都對齊
-        Mk(5, L"STATIC", L"嘸用", SS_LEFT, 155, 54, 560, 28, 0);
-        Mk(5, L"STATIC", L"授權說明：", SS_LEFT, 40, 94, 110, 28, 0);
-        Mk(5, L"SysLink", L"凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，所有檔案皆可自由使用、修改與散佈。", WS_TABSTOP, 155, 94, 570, 80, 990);   // 可點擊的連結
+        Mk(5, L"STATIC", L"作\u3000\u3000者：", SS_LEFT, 40, 54, 80, 28, 0);   // 以全形空白補成四字寬，左緣與冒號都對齊
+        Mk(5, L"STATIC", L"嘸用", SS_LEFT, 122, 54, 600, 28, 0);
+        Mk(5, L"STATIC", L"授權說明：", SS_LEFT, 40, 94, 80, 28, 0);
+        Mk(5, L"SysLink", L"凡用於推廣 <a href=\"https://web.ija.one\">https://web.ija.one</a> 者，形式不限，所有檔案皆可自由使用、修改與散佈。", WS_TABSTOP, 122, 94, 610, 80, 990);   // 可點擊的連結
         { HWND hl = Mk(4, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 50, 720, 460, ID_HELP);
           ListView_SetExtendedListViewStyle(hl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
           LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 150; ListView_InsertColumn(hl, 0, &c);
