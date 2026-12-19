@@ -16,6 +16,9 @@
 #include <map>
 #include <algorithm>
 #include <cmath>
+using std::min; using std::max;   // gdiplus.h 需要（NOMINMAX）
+#include <shlwapi.h>
+#include <gdiplus.h>
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "comctl32.lib")
@@ -27,6 +30,8 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "wlanapi.lib")
 #pragma comment(lib, "oleaut32.lib")
+#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "shlwapi.lib")
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #ifndef APP_VER
 #define APP_VER L"dev"
@@ -520,6 +525,19 @@ static int ExecSchedule(int id) {
 }
 
 // ---------- UI ----------
+// 載入內嵌的 PNG（資源 2），以頁面底色合成成 HBITMAP（透明處與底色融合）
+static HBITMAP LoadLogo() {
+    ULONG_PTR tok; Gdiplus::GdiplusStartupInput in; if (Gdiplus::GdiplusStartup(&tok, &in, nullptr) != Gdiplus::Ok) return nullptr;
+    HBITMAP hb = nullptr;
+    if (HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(2), RT_RCDATA)) {
+        if (HGLOBAL g = LoadResource(nullptr, r)) {
+            if (IStream* st = SHCreateMemStream((const BYTE*)LockResource(g), SizeofResource(nullptr, r))) {
+                Gdiplus::Bitmap* bm = Gdiplus::Bitmap::FromStream(st);
+                if (bm && bm->GetLastStatus() == Gdiplus::Ok) { COLORREF c = GetSysColor(COLOR_BTNFACE); bm->GetHBITMAP(Gdiplus::Color(255, GetRValue(c), GetGValue(c), GetBValue(c)), &hb); }
+                delete bm; st->Release();
+            } } }
+    return hb;   // GDI+ 保持開啟至程式結束
+}
 static void ShowPage(int pg) { for (auto& c : g_ctl) ShowWindow(c.first, c.second == pg ? SW_SHOW : SW_HIDE); }
 static HWND Mk(int pg, const wchar_t* cls, const wchar_t* txt, DWORD st, int x, int y, int w, int h, int id, COLORREF clr = 0) {
     HWND c = CreateWindowExW(0, cls, txt, WS_CHILD | st, x, y, w, h, g_wnd, (HMENU)(INT_PTR)id, nullptr, nullptr);
@@ -1079,6 +1097,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_cpText.push_back(Mk(5, L"STATIC", L"所有檔案皆可自由使用、修改與散佈。", SS_LEFT, 134, 112, 600, 26, 0));   // 固定折行
         Mk(5, L"STATIC", L"專案網址：", SS_LEFT, 40, 154, 92, 26, 0);
         g_cpText.push_back(Mk(5, L"SysLink", L"<a href=\"https://github.com/mybobtw\">https://github.com/mybobtw</a>", WS_TABSTOP, 134, 154, 600, 26, 991));
+        if (HBITMAP lb = LoadLogo()) {   // 右下角標誌
+            BITMAP bi; GetObjectW(lb, sizeof bi, &bi);
+            HWND lg = Mk(5, L"STATIC", L"", SS_BITMAP | SS_CENTERIMAGE, 740 - bi.bmWidth - 30, 500 - bi.bmHeight - 20, bi.bmWidth, bi.bmHeight, 0);
+            SendMessageW(lg, STM_SETIMAGE, IMAGE_BITMAP, (LPARAM)lb); }
         { HWND hl = Mk(4, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, 20, 50, 720, 460, ID_HELP);
           ListView_SetExtendedListViewStyle(hl, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
           LVCOLUMNW c{}; c.mask = LVCF_TEXT | LVCF_WIDTH; c.pszText = (LPWSTR)L"項目"; c.cx = 150; ListView_InsertColumn(hl, 0, &c);
