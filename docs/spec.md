@@ -9,7 +9,7 @@
 | 作業系統 | Windows（已在 Windows 11 上開發） |
 | 編譯器／架構 | MSVC，x64 |
 | 權限 | `requireAdministrator`（單一執行檔，GUI 與 CLI 共用） |
-| 相依 | `netsh.exe`、`schtasks.exe`、WMI、`iphlpapi.dll`、`wlanapi.dll`、MSXML6（皆為 Windows 內建） |
+| 相依 | `netsh.exe`、`schtasks.exe`、WMI、`iphlpapi.dll`、`wlanapi.dll`、GDI+（`gdiplus.dll`，載入內嵌標誌）、MSXML6（皆為 Windows 內建） |
 
 ## 3. 資料來源與系統呼叫
 | 用途 | 做法 |
@@ -71,7 +71,7 @@
 ## 9. 版本與建置
 - 版本：`YYYYMMDD_HHMMSS`（建置時間）寫入 `VERSIONINFO` 的 `FileVersion`、`ProductVersion`；數字欄位拆為 `YYYY,MMDD,HHMM,SS`。
 - 輸出檔名固定為 `nic-switch_x64.exe`，不含版本號。
-- 建置腳本：`build.bat`（`rc` 編資源 → `cl` 編譯）。
+- 建置腳本：`build.bat`（`rc` 編資源 → `cl` 編譯）。資源 `res/app.rc` 內含圖示（`app.ico`）與版權頁標誌（`logo.png`，RCDATA 內嵌，單一 exe）。
 
 ## 10. 與 `AGENTS.md` 規範對照
 | 條 | 要求 | 實作 | 備註 |
